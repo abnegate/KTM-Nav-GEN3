@@ -56,6 +56,7 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.navigator.app.BuildConfig
 import com.navigator.app.ble.BccuConnectionService
+import com.navigator.app.ble.DashBonds
 import com.navigator.app.ble.DashDiscovery
 import com.navigator.app.settings.AppSettings
 import com.navigator.app.ui.NavigatorPermissions
@@ -148,13 +149,8 @@ fun PairingScreen(settings: AppSettings, onPaired: () -> Unit, onOpenLogs: () ->
         // listing bonds lets the rider pick their bike directly ("use my saved
         // bike"). Devices recognised as dashes sort to the top in the UI.
         try {
-            enabledAdapter.bondedDevices.forEach { device ->
-                foundDevices.add(
-                    DashDiscovery(
-                        address = device.address,
-                        deviceName = device.name?.takeUnless(String::isBlank),
-                    ),
-                )
+            DashBonds.discover(enabledAdapter.bondedDevices).forEach { discovery ->
+                foundDevices.add(discovery)
             }
         } catch (e: SecurityException) { /* ignore */ }
         scanning = true
