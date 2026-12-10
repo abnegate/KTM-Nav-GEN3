@@ -9,7 +9,6 @@ import com.navigator.app.ble.BccuConnectionService
 import com.navigator.app.ble.BccuProtocol
 import com.navigator.app.logging.AppLogger
 import com.navigator.app.settings.AppSettings
-import com.navigator.app.ui.AppForegroundState
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
@@ -122,7 +121,7 @@ class RemoteControlAccessibilityService : AccessibilityService() {
         // do NOT bail when Navigator is foregrounded - Controller mode is now a
         // universal D-pad (its own Compose UI is accessibility-navigable too), and
         // it must also work over the lock screen for PIN entry.
-        if (AppSettings(this).remoteMode != AppSettings.MODE_CONTROLLER) {
+        if (AppSettings(this).remoteMode != RemoteMode.CONTROLLER) {
             hideHighlight()
             return
         }
@@ -379,7 +378,7 @@ class RemoteControlAccessibilityService : AccessibilityService() {
         // for cosmetic same-window events (Maps re-posts constantly), and the
         // old unconditional hide + index reset made the selector unusable.
         if (event?.eventType != AccessibilityEvent.TYPE_WINDOW_STATE_CHANGED || highlightView == null) return
-        if (event.packageName == packageName) return // our own highlight/mode-picker windows
+        if (event.packageName == packageName) return // our own highlight window
         if (System.currentTimeMillis() - lastPressAtMs < 1200) return // change WE caused (click/scroll)
         val activeWid = rootInActiveWindow?.windowId ?: return
         if (activeWid == lastWindowId) return // same window, just state noise

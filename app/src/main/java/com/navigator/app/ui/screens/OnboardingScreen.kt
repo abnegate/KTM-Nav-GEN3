@@ -178,9 +178,9 @@ fun OnboardingScreen(
                         step = 2,
                         eyebrow = "Handlebar remote",
                         headline = "Control it\nfrom the bar.",
-                        body = "Long-press Up on the bars to switch the four buttons between a D-pad for " +
-                            "your phone, music control, or handing them back to the bike. Long-press Down " +
-                            "opens Google Maps.",
+                        body =
+                            "With Navigator open, long-press Up or tap Remote to choose what the buttons control. " +
+                                "Long-press Down in Controller or Music mode to open Google Maps.",
                         illustration = { RemotePreview() },
                         onContinue = { step = 3 },
                     )

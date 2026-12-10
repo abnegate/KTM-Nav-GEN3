@@ -33,6 +33,7 @@ import com.navigator.app.ble.BccuConnectionService
 import com.navigator.app.ble.BccuProtocol
 import com.navigator.app.controller.ControllerScreen
 import com.navigator.app.controller.ControllerStateMachine
+import com.navigator.app.controller.RemoteMode
 import com.navigator.app.logging.AppLogger
 import com.navigator.app.notifications.NotificationRepository
 import com.navigator.app.settings.AppSettings
@@ -42,6 +43,7 @@ import com.navigator.app.ui.screens.DirectionScreen
 import com.navigator.app.ui.screens.GridMenuScreen
 import com.navigator.app.ui.screens.NotificationScreen
 import com.navigator.app.ui.screens.PairingScreen
+import com.navigator.app.ui.screens.RemoteModeDialog
 import com.navigator.app.ui.screens.SettingsScreen
 import com.navigator.app.ui.theme.NavigatorTheme
 import kotlinx.coroutines.delay
@@ -135,7 +137,6 @@ class MainActivity : ComponentActivity() {
         settings.userQuit = false
         settings.bondedDeviceAddress?.let { BccuConnectionService.start(this, it) }
 
-        var callRingingState = mutableStateOf(false)
         actions = object : ControllerStateMachine.Actions {
             override fun playPauseMedia() = mediaControl.playPause()
             override fun nextTrack() = mediaControl.next()
@@ -147,6 +148,7 @@ class MainActivity : ComponentActivity() {
             override fun rejectCall() = callStateMonitor.silenceRinger()
             override fun minimizeToHome() { moveTaskToBack(true) }
             override fun openMaps() {
+                if (!AppForegroundState.isForeground) return
                 val pkg = NotificationRepository.currentNavPackage.value
                     ?: settings.navAppOverride
                 val launchIntent = pkg?.let { packageManager.getLaunchIntentForPackage(it) }
@@ -156,30 +158,8 @@ class MainActivity : ComponentActivity() {
                     startActivity(Intent(Intent.ACTION_VIEW, Uri.parse("geo:0,0?q=")))
                 }
             }
-            override fun bringAppToForeground() {
-                if (AppForegroundState.isForeground) return
-                val intent = Intent(this@MainActivity, MainActivity::class.java)
-                    .addFlags(Intent.FLAG_ACTIVITY_REORDER_TO_FRONT or Intent.FLAG_ACTIVITY_NEW_TASK)
-                startActivity(intent)
-            }
-            override fun openIntercom() {
-                // Android 10 is the intercom's own tested floor. Below it, lint
-                // flags a Wi-Fi lock mode (WIFI_MODE_FULL_LOW_LATENCY) that can
-                // throw on 8/9 - so say so instead of opening into a crash.
-                if (Build.VERSION.SDK_INT < Build.VERSION_CODES.Q) {
-                    android.widget.Toast.makeText(
-                        this@MainActivity, "Intercom needs Android 10 or newer", android.widget.Toast.LENGTH_LONG,
-                    ).show()
-                    return
-                }
-                startActivity(
-                    Intent(this@MainActivity, com.mensa.riderintercom.ui.MainActivity::class.java)
-                        .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
-                )
-            }
             override fun openRides() {
-                bringAppToForeground()
-                openRidesRequest.value = true
+                if (AppForegroundState.isForeground) openRidesRequest.value = true
             }
             override fun showWatchdogWarning() {
                 // NOTIFICATION_WAYPOINT is confirmed rendering on real hardware;
@@ -190,7 +170,7 @@ class MainActivity : ComponentActivity() {
                 )
             }
             override fun showRemoteModePicker() {
-                BccuConnectionService.showModeOverlayIfRunning()
+                BccuConnectionService.showRemoteModePicker()
             }
             override fun exitApp() {
                 // Stop the foreground service (removes its ongoing notification),
@@ -207,7 +187,6 @@ class MainActivity : ComponentActivity() {
         callStateMonitor = CallStateMonitor(
             this,
             onRingingChanged = { ringing ->
-                callRingingState.value = ringing
                 stateMachine.isCallRinging = ringing
             },
             onCallActive = {
@@ -229,29 +208,6 @@ class MainActivity : ComponentActivity() {
             callStateMonitor.start()
         }
 
-        // Drive the state machine from RCM button events. EXCEPTION: when the
-        // handlebar-gamepad is enabled AND Navigator is in the background, the
-        // buttons belong to the accessibility gamepad (to control other apps) —
-        // so we must NOT also feed them to the media/menu state machine, or media
-        // would swallow Up/Down/Set and only Back would appear to work.
-        lifecycleScope.launch {
-            BccuConnectionService.buttonEvents.collect { button ->
-                try {
-                    val gamepadOwnsIt = settings.remoteMode == AppSettings.MODE_GAMEPAD &&
-                        !AppForegroundState.isForeground &&
-                        com.navigator.app.controller.RemoteControlAccessibilityService.isRunning
-                    if (gamepadOwnsIt) {
-                        AppLogger.log("Controller", "Button=$button -> gamepad mode (accessibility owns it)")
-                        return@collect
-                    }
-                    AppLogger.log("Controller", "Button=$button screen=${stateMachine.screen} callRinging=${stateMachine.isCallRinging}")
-                    stateMachine.onButton(button, System.currentTimeMillis(), NotificationRepository.entries.value.size)
-                    AppLogger.log("Controller", "-> screen=${stateMachine.screen} gridSelection=${stateMachine.gridSelection}")
-                } catch (e: Exception) {
-                    AppLogger.log("Controller", "!! Handling button=$button threw: $e")
-                }
-            }
-        }
         // Inactivity watchdog tick.
         lifecycleScope.launch {
             while (true) {
@@ -370,6 +326,7 @@ class MainActivity : ComponentActivity() {
     override fun onPause() {
         super.onPause()
         AppForegroundState.isForeground = false
+        BccuConnectionService.dismissRemoteModePicker()
     }
 
     private fun requestRuntimePermissions() {
@@ -412,6 +369,12 @@ private fun NavigatorApp(
         )
     }
     var bikeModel by remember(settings) { mutableStateOf(settings.bikeModel) }
+    var remoteMode by remember(settings) { mutableStateOf(settings.remoteMode) }
+    val showRemotePicker by BccuConnectionService.remotePickerVisible.collectAsState()
+    val onRemoteModeChange: (RemoteMode) -> Unit = { mode ->
+        settings.remoteMode = mode
+        remoteMode = mode
+    }
     val onBikeModelChange: (BikeModel) -> Unit = { model ->
         settings.bikeModel = model
         bikeModel = model
@@ -545,6 +508,7 @@ private fun NavigatorApp(
                     else -> GridMenuScreen(
                         gridSelection = uiState.gridSelection,
                         bikeModel = bikeModel,
+                        remoteMode = remoteMode,
                         onSelectGrid = { index ->
                             stateMachine.touchSelectGrid(index, System.currentTimeMillis())
                         },
@@ -558,6 +522,8 @@ private fun NavigatorApp(
                 settings = settings,
                 bikeModel = bikeModel,
                 onBikeModelChange = onBikeModelChange,
+                remoteMode = remoteMode,
+                onRemoteModeChange = onRemoteModeChange,
                 onBack = { route = AppRoute.MAIN },
                 onOpenLogs = { logsReturnRoute = AppRoute.SETTINGS; route = AppRoute.LOGS },
                 onOpenSymbolTest = { route = AppRoute.SYMBOL_TEST },
@@ -621,6 +587,16 @@ private fun NavigatorApp(
             ConnectGreeting(name = settings.userName?.trim().orEmpty())
         }
       }
+        if (showRemotePicker) {
+            RemoteModeDialog(
+                current = remoteMode,
+                onSelect = { mode ->
+                    onRemoteModeChange(mode)
+                    BccuConnectionService.dismissRemoteModePicker()
+                },
+                onDismiss = BccuConnectionService::dismissRemoteModePicker,
+            )
+        }
     }
 }
 

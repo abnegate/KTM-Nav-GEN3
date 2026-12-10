@@ -60,6 +60,7 @@ import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleEventObserver
 import com.navigator.app.ble.BccuConnectionService
 import com.navigator.app.ble.BccuProtocol
+import com.navigator.app.controller.RemoteMode
 import com.navigator.app.gemini.GeminiSummarizer
 import com.navigator.app.settings.AppSettings
 import com.navigator.app.ui.components.BikeModel
@@ -109,6 +110,8 @@ fun SettingsScreen(
     settings: AppSettings,
     bikeModel: BikeModel,
     onBikeModelChange: (BikeModel) -> Unit,
+    remoteMode: RemoteMode,
+    onRemoteModeChange: (RemoteMode) -> Unit,
     onBack: () -> Unit,
     onOpenLogs: () -> Unit,
     onOpenSymbolTest: () -> Unit,
@@ -131,7 +134,6 @@ fun SettingsScreen(
     var mirrorEnabled by remember { mutableStateOf(settings.mirrorEnabled) }
     var marqueeEnabled by remember { mutableStateOf(settings.marqueeEnabled) }
     var keepSessionAlive by remember { mutableStateOf(settings.keepSessionAlive) }
-    var gamepadEnabled by remember { mutableStateOf(settings.gamepadEnabled) }
     var geminiModel by remember { mutableStateOf(settings.geminiModel) }
     var customGeminiModels by remember { mutableStateOf(settings.customGeminiModels) }
     var aiTestState by remember { mutableStateOf("") }
@@ -751,24 +753,18 @@ fun SettingsScreen(
                 }
             }
 
-            // ===== Handlebar gamepad =====
             item {
                 GroupCard("Handlebar gamepad") {
                     SettingsRow("Control any app with the remote", showDivider = true) {
-                        KtmToggle(gamepadEnabled, { on ->
-                            gamepadEnabled = on
-                            settings.gamepadEnabled = on
-                            // remoteMode is what the button pipeline actually gates
-                            // on - without setting it this toggle did nothing (and
-                            // couldn't turn gamepad mode OFF once the handlebar
-                            // overlay had enabled it).
-                            settings.remoteMode = if (on) AppSettings.MODE_GAMEPAD else AppSettings.MODE_MEDIA
-                            // Turning it on with the service not yet enabled: send
-                            // the rider straight to the accessibility settings.
-                            if (on && !accessibilityGranted) {
-                                context.startActivity(Intent(AndroidSettings.ACTION_ACCESSIBILITY_SETTINGS))
-                            }
-                        })
+                        KtmToggle(
+                            remoteMode == RemoteMode.CONTROLLER,
+                            { enabled ->
+                                onRemoteModeChange(if (enabled) RemoteMode.CONTROLLER else RemoteMode.MUSIC)
+                                if (enabled && !accessibilityGranted) {
+                                    context.startActivity(Intent(AndroidSettings.ACTION_ACCESSIBILITY_SETTINGS))
+                                }
+                            },
+                        )
                     }
                     SettingsRow(
                         "Accessibility service", showDivider = true,

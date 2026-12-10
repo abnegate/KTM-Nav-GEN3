@@ -55,6 +55,8 @@ import androidx.core.app.NotificationManagerCompat
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleEventObserver
 import com.navigator.app.ble.BccuConnectionService
+import com.navigator.app.controller.HomeTile
+import com.navigator.app.controller.RemoteMode
 import com.navigator.app.ui.components.BikeModel
 import com.navigator.app.ui.components.enterStagger
 import com.navigator.app.ui.components.pressFeedback
@@ -88,6 +90,7 @@ private data class Tile(
 fun GridMenuScreen(
     gridSelection: Int,
     bikeModel: BikeModel,
+    remoteMode: RemoteMode,
     onSelectGrid: (Int) -> Unit,
     onOpenSettings: () -> Unit,
     onOpenRides: () -> Unit = {},
@@ -114,27 +117,58 @@ fun GridMenuScreen(
     val navText by com.navigator.app.notifications.NotificationRepository.currentNavText.collectAsState()
 
     val nowPlaying by com.navigator.app.audio.NowPlayingRepository.state.collectAsState()
-    val intercomCall by com.mensa.riderintercom.call.IntercomService.instance.collectAsState()
 
     // A tile lights up (filled + glow) only while something is live behind it,
     // so a glance at the grid says "you have notifications / a route / music"
     // without reading the small print. Idle tiles are plain outline boxes.
-    val tiles = listOf(
-        Tile("NOTIFICATION", if (notifCount.isEmpty()) "None" else "${notifCount.size} new",
-            NavIcons.Bell, Ktm.Orange, active = notifCount.isNotEmpty()),
-        Tile("DIRECTION", if (navText != null) "Nav active" else "No route",
-            NavIcons.Navigation, Ktm.Orange, active = navText != null),
-        Tile("MUSIC", nowPlaying?.let { np -> if (np.artist.isNotBlank()) "${np.title} — ${np.artist}" else np.title } ?: "Nothing playing",
-            NavIcons.Music, Ktm.Orange, active = nowPlaying != null),
-        // Same index as "Intercom" in ControllerStateMachine.gridItems - see there.
-        Tile("INTERCOM", if (intercomCall != null) "Call active" else "Talk to pillion",
-            NavIcons.Phone, Ktm.Orange, active = intercomCall != null),
-        Tile("RIDES", "Routes & analytics", NavIcons.Wave, Ktm.Orange, active = false),
-        Tile("REMOTE", BccuConnectionService.remoteModeLabel(context),
-            NavIcons.Gamepad, Ktm.Orange, active = false),
-        Tile("HOME", "Minimize app", NavIcons.Minimize, Ktm.Orange, active = false),
-        Tile("EXIT", "Disconnect & stop service", NavIcons.Power, Ktm.Danger, active = false),
-    )
+    val tiles =
+        HomeTile.entries.map { tile ->
+            when (tile) {
+                HomeTile.NOTIFICATION -> {
+                    Tile(
+                        "NOTIFICATION",
+                        if (notifCount.isEmpty()) "None" else "${notifCount.size} new",
+                        NavIcons.Bell,
+                        Ktm.Orange,
+                        active = notifCount.isNotEmpty(),
+                    )
+                }
+
+                HomeTile.DIRECTION -> {
+                    Tile(
+                        "DIRECTION",
+                        if (navText != null) "Nav active" else "No route",
+                        NavIcons.Navigation,
+                        Ktm.Orange,
+                        active = navText != null,
+                    )
+                }
+
+                HomeTile.MUSIC -> {
+                    val status =
+                        nowPlaying?.let { track ->
+                            if (track.artist.isNotBlank()) "${track.title} — ${track.artist}" else track.title
+                        } ?: "Nothing playing"
+                    Tile("MUSIC", status, NavIcons.Music, Ktm.Orange, active = nowPlaying != null)
+                }
+
+                HomeTile.RIDES -> {
+                    Tile("RIDES", "Routes & analytics", NavIcons.Wave, Ktm.Orange, active = false)
+                }
+
+                HomeTile.REMOTE -> {
+                    Tile("REMOTE", remoteMode.label, NavIcons.Gamepad, Ktm.Orange, active = false)
+                }
+
+                HomeTile.HOME -> {
+                    Tile("HOME", "Minimize app", NavIcons.Minimize, Ktm.Orange, active = false)
+                }
+
+                HomeTile.EXIT -> {
+                    Tile("EXIT", "Disconnect & stop service", NavIcons.Power, Ktm.Danger, active = false)
+                }
+            }
+        }
 
     // Collapsing header: scrolling the tiles up first folds the quick toggles
     // away and pulls the bike card up into their space (and slims it), and
@@ -297,9 +331,7 @@ fun GridMenuScreen(
             horizontalArrangement = Arrangement.spacedBy(11.dp),
             verticalArrangement = Arrangement.spacedBy(11.dp),
         ) {
-            // An odd count would leave a hole in the last row, so the last grid
-            // tile takes the full width instead (with Intercom in, that is Home,
-            // which then reads as a pair with Exit below it).
+            // Give the last grid tile a full row when the tile count is odd.
             items(
                 gridTiles.size,
                 key = { it },

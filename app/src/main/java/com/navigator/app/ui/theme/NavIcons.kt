@@ -111,17 +111,6 @@ object NavIcons {
         )
     }
 
-    /** Controller mode in the remote overlay - same body, d-pad dots. */
-    val GamepadDots: ImageVector by lazy {
-        icon(
-            "GamepadDots", 2f,
-            roundRect(3f, 7f, 18f, 12f, 3f),
-            "M8 13h.01",
-            "M12 11v4",
-            "M16 13h.01",
-        )
-    }
-
     /** Home tile - "put me back on the phone", an exit-left arrow to a wall. */
     val Minimize: ImageVector by lazy {
         icon(

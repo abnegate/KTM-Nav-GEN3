@@ -4,6 +4,7 @@ import android.content.Context
 import android.content.SharedPreferences
 import androidx.security.crypto.EncryptedSharedPreferences
 import androidx.security.crypto.MasterKey
+import com.navigator.app.controller.RemoteMode
 import com.navigator.app.ui.components.BikeModel
 
 /**
@@ -165,39 +166,10 @@ class AppSettings(context: Context) {
         get() = prefs.getBoolean(KEY_MARQUEE_ENABLED, true)
         set(value) = prefs.edit().putBoolean(KEY_MARQUEE_ENABLED, value).apply()
 
-    /**
-     * When on, the handlebar remote acts as a system-wide gamepad: while any
-     * OTHER app is in front, UP/DOWN move focus, SET clicks, BACK goes back -
-     * driven through the accessibility service. When Navigator itself is in
-     * front, the remote drives Navigator's own UI as before. Requires the user to
-     * enable Navigator's accessibility service in Android Settings.
-     */
-    var gamepadEnabled: Boolean
-        get() = pairingPrefs.getBoolean(KEY_GAMEPAD_ENABLED, false)
-        set(value) = pairingPrefs.edit().putBoolean(KEY_GAMEPAD_ENABLED, value).apply()
-
-    /**
-     * What the handlebar remote drives:
-     *  - [MODE_OFF]        : nothing — the buttons control the BIKE's own dash as
-     *                        normal (the app doesn't act on them). This is the
-     *                        "remote session disabled" state.
-     *  - [MODE_CONTROLLER] : a D-pad/gamepad for the phone (up/down/left/right +
-     *                        select), driven through the accessibility service.
-     *  - [MODE_MUSIC]      : volume ± and track next/previous / play-pause.
-     *  - [MODE_INTERCOM]   : talk to the pillion over Rider Intercom - hold SET
-     *                        to talk, volume ±, noise level, end call.
-     * Long-pressing UP on the remote opens the picker from any screen. Default
-     * OFF so a fresh install never hijacks the bike's own button behaviour until
-     * the rider explicitly enables it. Legacy stored values are migrated.
-     */
-    var remoteMode: String
-        get() = when (val v = pairingPrefs.getString(KEY_REMOTE_MODE, MODE_OFF)) {
-            MODE_MEDIA -> MODE_MUSIC          // legacy
-            MODE_GAMEPAD, MODE_DASH -> MODE_CONTROLLER // legacy
-            MODE_OFF, MODE_CONTROLLER, MODE_MUSIC, MODE_INTERCOM -> v
-            else -> MODE_OFF
-        }
-        set(value) = pairingPrefs.edit().putString(KEY_REMOTE_MODE, value).apply()
+    /** Saved handlebar mode. Unrecognized and removed modes hand control back to the bike. */
+    var remoteMode: RemoteMode
+        get() = RemoteMode.fromId(pairingPrefs.getString(KEY_REMOTE_MODE, null))
+        set(value) = pairingPrefs.edit().putString(KEY_REMOTE_MODE, value.id).apply()
 
     /**
      * Whether we've ever completed the BCCU handshake with this bike before.
@@ -559,17 +531,7 @@ class AppSettings(context: Context) {
         private const val KEY_MIRROR_ENABLED = "mirror_enabled"
         private const val KEY_MARQUEE_ENABLED = "marquee_enabled"
         private const val KEY_KEEP_SESSION_ALIVE = "keep_session_alive"
-        private const val KEY_GAMEPAD_ENABLED = "gamepad_enabled"
         private const val KEY_REMOTE_MODE = "remote_mode"
-        // New remote modes.
-        const val MODE_OFF = "off"
-        const val MODE_CONTROLLER = "controller"
-        const val MODE_MUSIC = "music"
-        const val MODE_INTERCOM = "intercom"
-        // Legacy values, kept only for migration in [remoteMode].
-        const val MODE_MEDIA = "media"
-        const val MODE_GAMEPAD = "gamepad"
-        const val MODE_DASH = "dash"
         private const val KEY_TURN_BEEP = "turn_beep_enabled"
         private const val KEY_BEEP_VOLUME = "beep_volume_percent"
         const val DEFAULT_BEEP_VOLUME = 35

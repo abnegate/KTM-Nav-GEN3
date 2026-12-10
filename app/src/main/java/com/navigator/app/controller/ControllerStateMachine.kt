@@ -14,7 +14,7 @@ enum class ControllerScreen { IDLE, GRID, NOTIFICATIONS, DIRECTION, MUSIC }
  * Pure Kotlin (no Android dependencies) state machine resolving the
  * handlebar remote's four buttons into app behavior. Deliberately
  * framework-free so it's easy to unit test; all real actions (media
- * control, call handling, foregrounding the app) go through the Actions
+ * control and call handling) go through the Actions
  * callback interface so the Android-specific implementation lives
  * elsewhere (MainActivity / BccuConnectionService).
  *
@@ -25,10 +25,7 @@ enum class ControllerScreen { IDLE, GRID, NOTIFICATIONS, DIRECTION, MUSIC }
  * tree on every tick - that poll was the main cause of the visible UI stutter.
  *
  * Control scheme: call-ringing overrides everything; IDLE binds Up/Down/Set to
- * media next/previous/play-pause and Back opens the grid menu (this also
- * covers "return to our app while another app like Maps is in front", since
- * the BLE connection - and therefore button events - keeps flowing to our
- * service regardless of which app is foreground); GRID and submenus use
+ * media next/previous/play-pause and Back opens the grid menu. Grid and submenus use
  * Up/Down to navigate, Set to select, Back to go up a level. The inactivity
  * watchdog only runs while GRID/NOTIFICATIONS/DIRECTION are open.
  */
@@ -42,16 +39,14 @@ class ControllerStateMachine(private val actions: Actions) {
         fun rejectCall()
         fun minimizeToHome()
         fun openMaps()
-        fun bringAppToForeground()
         fun showWatchdogWarning()
         /** Open the Rides list (recorded routes + analytics). */
         fun openRides()
         /** Fully quit: stop the connection service (removes its notification) and kill the app task. */
         fun exitApp()
-        /** Show the handlebar remote's mode picker (Controller / Music / Intercom / Bike off). */
+
+        /** Show the handlebar remote's mode picker. */
         fun showRemoteModePicker()
-        /** Open Rider Intercom, to start or join a call with the pillion. */
-        fun openIntercom()
     }
 
     /** Immutable snapshot of everything the UI renders from. */
@@ -60,14 +55,6 @@ class ControllerStateMachine(private val actions: Actions) {
         val gridSelection: Int = 0,
         val notificationScrollIndex: Int = 0,
     )
-
-    // Order matches the home grid's visual order exactly - the remote walks
-    // this list, so a mismatch would move the focus ring to the wrong tile.
-    // Joined to GridMenuScreen's `tiles` by POSITION ONLY - the screen draws
-    // them, this list decides what each index does and is what the handlebar
-    // D-pad cycles. Add a tile to one and not the other and every tile after
-    // it silently opens the wrong screen.
-    val gridItems = listOf("Notification", "Direction", "Music", "Intercom", "Rides", "Remote", "Home", "Exit")
 
     private val _state = MutableStateFlow(UiState())
     val state: StateFlow<UiState> = _state
@@ -110,15 +97,12 @@ class ControllerStateMachine(private val actions: Actions) {
                 SET -> actions.playPauseMedia()
                 UP -> actions.nextTrack()
                 DOWN -> actions.previousTrack()
-                BACK -> {
-                    update { it.copy(screen = ControllerScreen.GRID, gridSelection = 0) }
-                    actions.bringAppToForeground()
-                }
+                BACK -> update { it.copy(screen = ControllerScreen.GRID, gridSelection = 0) }
             }
 
             ControllerScreen.GRID -> when (button) {
-                UP -> update { it.copy(gridSelection = (it.gridSelection - 1 + gridItems.size) % gridItems.size) }
-                DOWN -> update { it.copy(gridSelection = (it.gridSelection + 1) % gridItems.size) }
+                UP -> update { it.copy(gridSelection = (it.gridSelection - 1 + HomeTile.entries.size) % HomeTile.entries.size) }
+                DOWN -> update { it.copy(gridSelection = (it.gridSelection + 1) % HomeTile.entries.size) }
                 SET -> selectGridItem()
                 BACK -> update { it.copy(screen = ControllerScreen.IDLE) }
             }
@@ -168,34 +152,42 @@ class ControllerStateMachine(private val actions: Actions) {
         lastInputAtMs = nowMs
         warningShown = false
         if (screen != ControllerScreen.GRID) update { it.copy(screen = ControllerScreen.GRID) }
-        if (index in gridItems.indices) {
+        if (index in HomeTile.entries.indices) {
             update { it.copy(gridSelection = index) }
             selectGridItem()
         }
     }
 
     private fun selectGridItem() {
-        when (gridItems[gridSelection]) {
-            "Notification" -> update { it.copy(screen = ControllerScreen.NOTIFICATIONS) }
-            "Direction" -> update { it.copy(screen = ControllerScreen.DIRECTION) }
-            "Music" -> update { it.copy(screen = ControllerScreen.MUSIC) }
-            "Remote" -> {
+        when (HomeTile.entries[gridSelection]) {
+            HomeTile.NOTIFICATION -> {
+                update { it.copy(screen = ControllerScreen.NOTIFICATIONS) }
+            }
+
+            HomeTile.DIRECTION -> {
+                update { it.copy(screen = ControllerScreen.DIRECTION) }
+            }
+
+            HomeTile.MUSIC -> {
+                update { it.copy(screen = ControllerScreen.MUSIC) }
+            }
+
+            HomeTile.REMOTE -> {
                 actions.showRemoteModePicker()
                 update { it.copy(screen = ControllerScreen.IDLE) }
             }
-            "Intercom" -> {
-                actions.openIntercom()
-                update { it.copy(screen = ControllerScreen.IDLE) }
-            }
-            "Rides" -> {
+
+            HomeTile.RIDES -> {
                 actions.openRides()
                 update { it.copy(screen = ControllerScreen.IDLE) }
             }
-            "Home" -> {
+
+            HomeTile.HOME -> {
                 actions.minimizeToHome()
                 update { it.copy(screen = ControllerScreen.IDLE) }
             }
-            "Exit" -> {
+
+            HomeTile.EXIT -> {
                 update { it.copy(screen = ControllerScreen.IDLE) }
                 actions.exitApp()
             }
