@@ -81,7 +81,7 @@ object TurnIconHeuristic {
 
         // 1. User's manual calibration (exact per-bitmap override) wins.
         val hash = IconHashCache.hashBitmap(bitmap)
-        IconHashCache.lookup(hash, context)?.let { return it }
+        val calibration = IconHashCache.lookup(hash, context)
 
         // 1b. Is this even a maneuver icon? Maps posts street-view photos,
         // traffic-incident badges and avatars through the same slot, and the
@@ -89,8 +89,9 @@ object TurnIconHeuristic {
         // halves, so it always resolved to SOME turn and put a confident,
         // completely wrong arrow on the dash. Leaving the arrow untouched is
         // the right answer for a notification that isn't a maneuver.
-        if (!looksLikeManeuverIcon(bitmap)) return null
-        IconHashCache.saveUnknownIcon(bitmap, hash, context)
+        if (calibration == null && !looksLikeManeuverIcon(bitmap)) return null
+        IconHashCache.rememberCandidate(hash, bitmap)
+        if (calibration != null) return calibration
 
         // 2. On-device TFLite classifier (ported from the KTM Gen-3 companion
         //    app). Purpose-trained on nav maneuver icons, so it recognises the

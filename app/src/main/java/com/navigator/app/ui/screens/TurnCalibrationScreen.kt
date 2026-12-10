@@ -1,6 +1,6 @@
 package com.navigator.app.ui.screens
 
-import android.graphics.BitmapFactory
+import android.graphics.Bitmap
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
@@ -25,7 +25,6 @@ import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
-import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
@@ -33,7 +32,6 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.asImageBitmap
-import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontStyle
 import androidx.compose.ui.text.font.FontWeight
@@ -46,9 +44,8 @@ import com.navigator.app.logging.AppLogger
 import com.navigator.app.notifications.IconHashCache
 import com.navigator.app.settings.AppSettings
 import com.navigator.app.ui.components.Eyebrow
-import com.navigator.app.ui.components.TurnIconGlyph
-import com.navigator.app.ui.components.TurnIconRef
 import com.navigator.app.ui.components.ScreenHeader
+import com.navigator.app.ui.components.TurnIconRef
 import com.navigator.app.ui.theme.Barlow
 import com.navigator.app.ui.theme.BarlowCondensed
 import com.navigator.app.ui.theme.JetBrainsMono
@@ -59,9 +56,8 @@ import com.navigator.app.ui.theme.NavIcons
  * Turn-icon calibration. Google Maps (and most nav apps) reuse a fixed set of
  * byte-identical maneuver bitmaps, but expose no maneuver text - so the pixel
  * heuristic can only ever guess left/right/straight and never U-turns,
- * roundabouts, forks, etc. This screen shows every captured-but-unlabeled icon
- * and lets the rider tap the correct dash symbol once; the mapping
- * (bitmap-hash -> TurnIcon) is then exact and permanent for this bike.
+ * roundabouts, forks, etc. This screen shows recent icon candidates from this
+ * process. Selecting a symbol saves the mapping from bitmap hash to turn icon.
  *
  * Tapping a symbol also sends it live to the dash (if connected) so the rider
  * can confirm it looks right before moving on.
@@ -70,9 +66,8 @@ import com.navigator.app.ui.theme.NavIcons
 fun TurnCalibrationScreen(onBack: () -> Unit) {
     val context = LocalContext.current
     val settings = remember { AppSettings(context) }
-    // Bumping this re-reads the saved-icon list and current assignments.
     var refresh by remember { mutableIntStateOf(0) }
-    val icons = remember(refresh) { IconHashCache.savedIcons(context) }
+    val icons = remember(refresh) { IconHashCache.recentCandidates() }
 
     // The candidate symbols, most-useful first, then the rest - covers the
     // maneuvers the heuristic can't infer (U-turns, roundabout exits, keep/merge).
@@ -86,7 +81,7 @@ fun TurnCalibrationScreen(onBack: () -> Unit) {
         if (icons.isEmpty()) {
             Box(modifier = Modifier.fillMaxSize().padding(28.dp), contentAlignment = Alignment.Center) {
                 Text(
-                    "No turn icons captured yet.\n\nDrive a route with navigation so the app captures each maneuver's icon, then come back here to label them.",
+                    "No recent turn icons. Follow a route with Navigator running, then return here to label the icons.",
                     color = Ktm.Muted2, fontFamily = Barlow, fontSize = 14.sp,
                 )
             }
@@ -100,15 +95,15 @@ fun TurnCalibrationScreen(onBack: () -> Unit) {
         ) {
             item {
                 Text(
-                    "Tap the symbol that matches each captured icon. It's saved for good and also sent to the dash so you can confirm it.",
+                    "Tap a matching symbol to save the assignment and preview it on the dash. Recent images are kept in memory.",
                     color = Ktm.Muted2, fontFamily = Barlow, fontSize = 13.sp,
                     modifier = Modifier.padding(vertical = 10.dp),
                 )
             }
-            items(icons, key = { it.second }) { (file, hash) ->
+            items(icons, key = { it.first }) { (hash, bitmap) ->
                 val assigned = settings.getTurnCalibration(hash)
                 CalibrationRow(
-                    file = file,
+                    bitmap = bitmap,
                     hash = hash,
                     assigned = assigned,
                     candidates = candidates,
@@ -131,7 +126,7 @@ fun TurnCalibrationScreen(onBack: () -> Unit) {
 
 @Composable
 private fun CalibrationRow(
-    file: java.io.File,
+    bitmap: Bitmap,
     hash: Int,
     assigned: String?,
     candidates: List<BccuProtocol.TurnIcon>,
@@ -140,9 +135,7 @@ private fun CalibrationRow(
     onClear: () -> Unit,
 ) {
     val assignedIcon = remember(assigned) { BccuProtocol.TurnIcon.entries.firstOrNull { it.name == assigned } }
-    val imageBitmap = remember(file.path) {
-        runCatching { BitmapFactory.decodeFile(file.path)?.asImageBitmap() }.getOrNull()
-    }
+    val imageBitmap = remember(bitmap) { bitmap.asImageBitmap() }
     Column(
         modifier = Modifier
             .fillMaxWidth()
@@ -156,13 +149,11 @@ private fun CalibrationRow(
                 modifier = Modifier.size(56.dp).clip(RoundedCornerShape(8.dp)).background(Color(0xFF101216)),
                 contentAlignment = Alignment.Center,
             ) {
-                if (imageBitmap != null) {
-                    // Nav icons are usually white on transparent; scale the 48px capture up.
-                    Image(bitmap = imageBitmap, contentDescription = null,
-                        modifier = Modifier.size(44.dp).graphicsLayer { })
-                } else {
-                    Text("?", color = Ktm.Dim, fontSize = 20.sp)
-                }
+                Image(
+                    bitmap = imageBitmap,
+                    contentDescription = null,
+                    modifier = Modifier.size(44.dp),
+                )
             }
             // Reference glyph for the currently-assigned symbol, right next to the
             // captured Maps bitmap, so "captured vs. dash symbol" reads at a glance.
