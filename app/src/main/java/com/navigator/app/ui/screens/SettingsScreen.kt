@@ -43,7 +43,6 @@ import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
-import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -61,7 +60,6 @@ import androidx.lifecycle.LifecycleEventObserver
 import com.navigator.app.ble.BccuConnectionService
 import com.navigator.app.ble.BccuProtocol
 import com.navigator.app.controller.RemoteMode
-import com.navigator.app.gemini.GeminiSummarizer
 import com.navigator.app.settings.AppSettings
 import com.navigator.app.ui.components.BikeModel
 import com.navigator.app.ui.components.Eyebrow
@@ -77,7 +75,6 @@ import com.navigator.app.ui.theme.Brand
 import com.navigator.app.ui.theme.Ktm
 import com.navigator.app.ui.theme.NavIcons
 import kotlinx.coroutines.Dispatchers
-import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import android.provider.Settings as AndroidSettings
 
@@ -85,9 +82,6 @@ private enum class SettingsDialog {
     NONE,
     BIKE_MODEL,
     NAME,
-    GEMINI,
-    GEMINI_MODEL,
-    GEMINI_MODEL_CUSTOM,
     NAV_APP,
     MIRROR_APPS,
     CALL_AUDIO,
@@ -97,12 +91,7 @@ private enum class SettingsDialog {
 }
 
 /**
- * Settings (screen 05) — the §5 restructure into four labelled groups
- * (Connection, Notifications, Navigation, Diagnostics). Every capability from
- * the original flat list is preserved: name, Gemini key, nav detection +
- * manual override, mirror-from apps picker, call-audio device, battery
- * optimization, logs, test notification, test guidance, symbol testing, build
- * version — plus the new Re-pair, quick-mute and marquee toggles.
+ * Groups connection, notification, navigation, ride and diagnostic settings.
  */
 @SuppressLint("MissingPermission")
 @Composable
@@ -125,7 +114,6 @@ fun SettingsScreen(
     val context = LocalContext.current
     val pm = context.packageManager
 
-    var geminiKey by remember { mutableStateOf(settings.geminiApiKey ?: "") }
     var userName by remember { mutableStateOf(settings.userName ?: "") }
     var navAutoDetect by remember { mutableStateOf(settings.navAppOverride == null) }
     var navOverride by remember { mutableStateOf(settings.navAppOverride) }
@@ -134,14 +122,6 @@ fun SettingsScreen(
     var mirrorEnabled by remember { mutableStateOf(settings.mirrorEnabled) }
     var marqueeEnabled by remember { mutableStateOf(settings.marqueeEnabled) }
     var keepSessionAlive by remember { mutableStateOf(settings.keepSessionAlive) }
-    var geminiModel by remember { mutableStateOf(settings.geminiModel) }
-    var customGeminiModels by remember { mutableStateOf(settings.customGeminiModels) }
-    var aiTestState by remember { mutableStateOf("") }
-    // Models fetched live from Google when the picker opens. Google retires
-    // model names between app releases (gemini-2.0-flash, the old default, is
-    // already gone), so the built-in list is only the offline fallback.
-    var fetchedModels by remember { mutableStateOf<List<String>>(emptyList()) }
-    val scope = rememberCoroutineScope()
     var turnBeepEnabled by remember { mutableStateOf(settings.turnBeepEnabled) }
     var beepVolume by remember { mutableStateOf(settings.beepVolumePercent) }
     var powerSave by remember { mutableStateOf(settings.powerSaveEnabled) }
@@ -333,60 +313,8 @@ fun SettingsScreen(
                             MonoValue("${bikeModel.label} ›")
                         }
                     }
-                    SettingsRow("Your name", showDivider = true, onClick = { dialog = SettingsDialog.NAME }) {
+                    SettingsRow("Your name", showDivider = false, onClick = { dialog = SettingsDialog.NAME }) {
                         MonoValue(userName.ifBlank { "Set ›" })
-                    }
-                    SettingsRow("Gemini API key", showDivider = true, onClick = { dialog = SettingsDialog.GEMINI }) {
-                        MonoValue(maskKey(geminiKey))
-                    }
-                    SettingsRow("Gemini model", showDivider = true, onClick = { dialog = SettingsDialog.GEMINI_MODEL }) {
-                        MonoValue("$geminiModel ›")
-                    }
-                    // Proves the key and the model name together, which matters
-                    // most for a hand-typed custom model: the API answers 404
-                    // for a name that doesn't exist and 400/403 for a bad key,
-                    // so one call tells the rider which half to fix.
-                    SettingsRow(
-                        "Test AI connection", showDivider = false,
-                        onClick = if (aiTestState == "Testing…") null else ({
-                            val key = geminiKey.trim()
-                            if (key.isEmpty()) {
-                                aiTestState = "No key"
-                                toast(context, "Add your Gemini API key first")
-                            } else {
-                                aiTestState = "Testing…"
-                                scope.launch {
-                                    val result = GeminiSummarizer(key, geminiModel).testConnection()
-                                    aiTestState = result.fold(
-                                        onSuccess = { "Working" },
-                                        onFailure = { "Failed" },
-                                    )
-                                    toast(
-                                        context,
-                                        result.fold(
-                                            onSuccess = { "$geminiModel replied: ${it.take(40)}" },
-                                            onFailure = { e ->
-                                                val m = e.message ?: "unknown error"
-                                                when {
-                                                    m.contains("404") -> "Model \"$geminiModel\" not found — check the name"
-                                                    m.contains("400") || m.contains("403") -> "API key rejected — check the key"
-                                                    else -> m.take(160)
-                                                }
-                                            },
-                                        ),
-                                    )
-                                }
-                            }
-                        }),
-                    ) {
-                        MonoValue(
-                            if (aiTestState.isEmpty()) "TEST ›" else aiTestState,
-                            color = when (aiTestState) {
-                                "Working" -> Ktm.Green
-                                "Failed", "No key" -> Ktm.Orange
-                                else -> Ktm.TextPrimary
-                            },
-                        )
                     }
                 }
             }
@@ -551,11 +479,15 @@ fun SettingsScreen(
                             "Car trips and walks are never recorded."
                     )
                     SettingsRow("Power saver (full rate on charge)", showDivider = true) {
-                        KtmToggle(powerSave, {
-                            powerSave = it; settings.powerSaveEnabled = it
-                            BccuConnectionService.reevaluateRouteRecordingIfRunning()
-                            BccuConnectionService.reevaluateEngineDetectIfRunning()
-                        })
+                        KtmToggle(
+                            checked = powerSave,
+                            onCheckedChange = { enabled ->
+                                powerSave = enabled
+                                settings.powerSaveEnabled = enabled
+                                BccuConnectionService.reevaluateRouteRecordingIfRunning()
+                                BccuConnectionService.reevaluateEngineDetectIfRunning()
+                            },
+                        )
                     }
                     SettingsRow("View rides", showDivider = true, onClick = onOpenRides) {
                         MonoValue("$rideCount ›")
@@ -939,72 +871,6 @@ fun SettingsScreen(
                 dialog = SettingsDialog.NONE
             },
         )
-        SettingsDialog.GEMINI -> TextFieldDialog(
-            title = "Gemini API key", initial = geminiKey, label = "API key",
-            onDismiss = { dialog = SettingsDialog.NONE },
-            onConfirm = { geminiKey = it; settings.geminiApiKey = it; dialog = SettingsDialog.NONE },
-        )
-        SettingsDialog.GEMINI_MODEL -> {
-            LaunchedEffect(Unit) {
-                val key = geminiKey.trim()
-                if (key.isNotEmpty() && fetchedModels.isEmpty()) {
-                    GeminiSummarizer(key, geminiModel).listModels()
-                        .onSuccess { if (it.isNotEmpty()) fetchedModels = it }
-                }
-            }
-            SingleChoiceDialog(
-            title = if (fetchedModels.isEmpty()) "Gemini model" else "Gemini model (live)",
-            // Built-ins, then anything the rider typed in before, then the
-            // free-text row - so a model Google released after this build can
-            // still be selected, and stays in the list once entered.
-            options = (fetchedModels.ifEmpty { AppSettings.GEMINI_MODELS } +
-                customGeminiModels.sorted() + geminiModel).distinct() +
-                AppSettings.GEMINI_MODEL_CUSTOM,
-            labelFor = { if (it == AppSettings.GEMINI_MODEL_CUSTOM) "Custom model…" else it },
-            selected = geminiModel,
-            onDismiss = { dialog = SettingsDialog.NONE },
-            onSelect = {
-                if (it == AppSettings.GEMINI_MODEL_CUSTOM) {
-                    dialog = SettingsDialog.GEMINI_MODEL_CUSTOM
-                } else {
-                    geminiModel = it; settings.geminiModel = it; dialog = SettingsDialog.NONE
-                }
-            },
-            // Only hand-typed entries can be removed - a mistyped model name
-            // would otherwise be stuck in the list forever.
-            removable = { it in customGeminiModels },
-            onRemove = { gone ->
-                customGeminiModels = customGeminiModels - gone
-                settings.customGeminiModels = customGeminiModels
-                if (geminiModel == gone) {
-                    geminiModel = AppSettings.DEFAULT_GEMINI_MODEL
-                    settings.geminiModel = geminiModel
-                }
-            },
-            )
-        }
-        SettingsDialog.GEMINI_MODEL_CUSTOM -> TextFieldDialog(
-            title = "Custom Gemini model",
-            // Empty, not the current model: this row exists to ADD a newly
-            // released name, and prefilling means clearing it first every time.
-            initial = "",
-            label = "e.g. gemini-3-flash",
-            onDismiss = { dialog = SettingsDialog.NONE },
-            onConfirm = { entered ->
-                val name = entered.trim()
-                if (name.isNotEmpty()) {
-                    geminiModel = name
-                    settings.geminiModel = name
-                    // Remember it only if it isn't already a built-in, so the
-                    // picker doesn't grow duplicate rows.
-                    if (name !in AppSettings.GEMINI_MODELS) {
-                        customGeminiModels = customGeminiModels + name
-                        settings.customGeminiModels = customGeminiModels
-                    }
-                }
-                dialog = SettingsDialog.NONE
-            },
-        )
         SettingsDialog.OVERSPEED_LIMIT -> TextFieldDialog(
             title = "Overspeed limit (km/h)", initial = overspeedLimit.toString(), label = "km/h",
             onDismiss = { dialog = SettingsDialog.NONE },
@@ -1101,12 +967,6 @@ private fun toast(context: android.content.Context, message: String) {
     android.widget.Toast.makeText(context, message, android.widget.Toast.LENGTH_LONG).show()
 }
 
-private fun maskKey(key: String): String = when {
-    key.isBlank() -> "Not set ›"
-    key.length <= 4 -> "•••• ›"
-    else -> "••••••" + key.takeLast(4)
-}
-
 @Composable
 private fun OutlinedPill(text: String) {
     Text(
@@ -1147,9 +1007,6 @@ private fun TextFieldDialog(
 private fun <T> SingleChoiceDialog(
     title: String, options: List<T>, labelFor: (T) -> String, selected: T?,
     onDismiss: () -> Unit, onSelect: (T) -> Unit,
-    /** Rows this returns true for get a "✕" that calls [onRemove]. */
-    removable: (T) -> Boolean = { false },
-    onRemove: (T) -> Unit = {},
 ) {
     AlertDialog(
         onDismissRequest = onDismiss,
@@ -1186,14 +1043,6 @@ private fun <T> SingleChoiceDialog(
                                 labelFor(option), color = Ktm.TextPrimary, fontFamily = Barlow,
                                 modifier = Modifier.weight(1f),
                             )
-                            if (removable(option)) {
-                                Text(
-                                    "✕", color = Ktm.Dim, fontFamily = Barlow,
-                                    modifier = Modifier
-                                        .clickable { onRemove(option) }
-                                        .padding(horizontal = 10.dp, vertical = 2.dp),
-                                )
-                            }
                         }
                     }
                 }

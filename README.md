@@ -6,7 +6,7 @@
 
 <p align="center">
   Google Maps turn-by-turn, phone notifications and ride analytics on the Gen-3 KTM and Husqvarna dash.<br>
-  On-device only. No account, no server, no data collection.
+  Local ride recording and dashboard features. No Navigator account or analytics.
 </p>
 
 <p align="center">
@@ -42,66 +42,13 @@ on the Play Store, an independent project; see <a href="https://github.com/Pavan
 
 ## What it does
 
-Four jobs, all on your phone, with no account and no server.
+Dashboard mirroring, handlebar controls and ride analytics.
 
 | | |
 |---|---|
 | **Push to the dash** | Google Maps turn-by-turn, phone notifications, now-playing and idle info, mirrored onto the bike's own display over Bluetooth. |
 | **Pull from the handlebar** | The bike's four handlebar buttons become a controller for your phone — a D-pad over any app, or music transport. |
-| **Talk to your pillion** | A built-in Bluetooth intercom between your phone and your pillion's. Hold SET on the handlebar to talk; your music keeps playing. |
 | **Record and analyse the ride** | Rides record themselves as standard GPX, then come back as a map, charts, detected events, a smoothness score and a fuel estimate. |
-
----
-
-## Rider Intercom — talk to your pillion (new in R76)
-
-Your phone and your pillion's phone link directly over Bluetooth. No SIM, no data, no server. Voice plays
-on the *media* channel, so music keeps playing in stereo in both helmets and ducks while someone talks.
-
-**What you need**
-
-- **Rider:** Navigator R76 or later (Android 10+).
-- **Pillion:** the standalone **[Rider Intercom](https://github.com/Pavanayi1/intercom)** companion app
-  ([download APK](https://github.com/Pavanayi1/intercom/raw/main/rider-intercom.apk), Android 10+).
-  Your pillion doesn't need the bike app. Any rider can also use Navigator itself as the other end,
-  since both speak the same protocol.
-- A Bluetooth headset in each helmet is ideal. Phone speakers work for a test.
-
-**One-time setup**
-
-1. **Pair the two phones** with each other in Android's own Bluetooth settings. The intercom only lists
-   phones Android has already paired; it never pairs by itself.
-2. Open the intercom on both phones (Navigator: the **INTERCOM** tile on the home screen) and allow
-   microphone, Bluetooth and notifications.
-3. On Xiaomi, Oppo/Realme, vivo, OnePlus, Samsung or Huawei phones, follow **Keeping the call alive** on
-   the intercom's start screen. Those phones kill background calls unless told not to.
-
-**Every ride**
-
-1. On one phone tap **Host**. On the other, pick that phone from the list and tap **Join**.
-2. Talk. The channel opens on your voice and closes half a second after you stop. If the other person is
-   already talking you hear a short beep instead of talking over them. **Hold to talk** on screen
-   overrides the voice detector.
-3. Start the call **before you mount the phone**. Android won't let an app switch the microphone on from
-   the background, so starting a call is always a tap on the phone; the handlebar then controls it.
-
-**Handlebar control (rider)**
-
-Long-press **UP** to open the mode picker and choose **Intercom**. Then:
-
-| Button | Does |
-|---|---|
-| **SET, hold** | Push-to-talk: press opens your mic, release closes it |
-| UP / DOWN | Volume up / down (your pillion's voice and your music together) |
-| BACK | Noise suppression Off → Light → Strong (shown on the dash) |
-| BACK twice | End the call |
-| UP long / DOWN long | Mode picker / Google Maps, as in every mode |
-
-Pressing SET with no call running shows **No intercom call** on the dash. The mic always closes when you
-let go of SET, when the dash disconnects, when the call ends, or after 60 seconds of continuous hold.
-
-> Status: working phone-to-phone on the bench. **Not yet road-tested.** Range, wind noise at speed and
-> screen-off survival on long rides are what the next rides will tell us. Reports welcome.
 
 ---
 
@@ -109,8 +56,8 @@ let go of SET, when the dash disconnects, when the call ends, or after 60 second
 
 **Silent auto-reconnect.** Once paired, cycling the ignition off and on reconnects on its own in about a
 second — no accepting an "add device" prompt on the dash every ride. The app remembers your pairing keys
-and re-presents them, and keeps them across app updates, reinstalls and new phones. Verified on a KTM 390
-Adventure across repeated ignition cycles.
+and re-presents them across in-place updates. Pair again after a fresh installation or move to a new
+phone. Reconnect was verified on a KTM 390 Adventure across repeated ignition cycles.
 
 **Google Maps turn-by-turn, on your bike's dash.** Start navigating and the Gen-3 centre display shows
 the turn arrow, distance, road name, ETA and remaining distance. The maneuver arrow — including
@@ -127,7 +74,7 @@ bike — KTM dark and orange, Husqvarna light and blue. You pick on first run an
 |---|---|
 | ![](docs/screenshots/brand-select-ktm.png) | ![](docs/screenshots/brand-select-husqvarna.png) |
 
-**Handlebar remote — a real controller.** Long-press **Up** from any screen opens a mode picker:
+**Handlebar remote.** Open the **Remote** tile or long-press **Up** while Navigator is visible to choose a mode.
 
 | Mode | Up | Down | Set | Back |
 |---|---|---|---|---|
@@ -135,8 +82,8 @@ bike — KTM dark and orange, Husqvarna light and blue. You pick on first run an
 | **Music** | tap = volume up · double-tap = next track | tap = volume down · double-tap = previous | play / pause | — |
 | **Bike (off)** | — | — | — | the buttons go back to the bike |
 
-Long-press **Down** opens Google Maps from anywhere. Every press is read on release, and the app tells a
-tap, a double-click and a press-and-hold apart using thresholds measured on the real hardware.
+Long-press **Down** while Navigator is visible to open Google Maps. Dash shortcuts to Home and Work also
+require Navigator to be visible. The optional accessibility service supports **Controller** mode in other apps.
 
 **Turn sounds.** Optional stereo approach beeps — left ear for a left turn, right for a right — that
 speed up as you near the corner and go quiet when you stop. Adjustable volume, swappable channels.
@@ -206,16 +153,19 @@ remote can reach, and Settings split into eight labelled groups.
 
 ---
 
-## Privacy — nothing is collected, nothing leaves your phone
+## Privacy
 
-- No accounts. No analytics. No servers. No data collection. No ads.
-- Everything runs on-device: the turn-icon model, notification handling, ride recording and analytics.
-- Your location, routes and notifications never leave the phone.
-- Two optional exceptions, both your choice: live weather for the dash idle screen (Open-Meteo, no key,
-  sends only a coarse location), and notification summaries if you add your own Gemini API key — off by
-  default.
-- The Rider Intercom sends your voice only to the one phone you connect it to, directly over Bluetooth.
-  It never touches the internet and nothing is recorded.
+- Navigator has no account or telemetry. Notification handling, turn-icon recognition, ride recording and
+  analytics run on the phone. The app mirrors guidance and selected notifications to the paired dash over
+  Bluetooth.
+- Optional live weather sends a coarse location to Open-Meteo. The optional Google Maps view uses
+  the Maps SDK to render map tiles and live traffic. External navigation apps manage their own
+  network access.
+- Android cloud backup and device transfer are disabled for app data, including dash pairing keys.
+  To transfer rides, use **Back up all rides (.zip)** and **Restore rides from a backup**. The archive
+  contains rides and ride sensor data.
+- Diagnostic events omit notification and navigation text. Optional file logging still writes a copy
+  under **Downloads/Navigator**. Logs from older versions may contain previously recorded text.
 
 ---
 
@@ -264,8 +214,7 @@ Pairing, guidance and ignition-cycle reconnect still need verification on physic
    everything still works via the built-in route sketch.
 7. Full vehicle telemetry (RPM, gear, coolant, fuel, TPMS) exists in the protocol but the dash rejects
    the writes. It is **not** available — help welcome.
-8. The Rider Intercom is new and not yet road-tested; see its section above.
-9. This is a beta. If something crashes or misbehaves, please open an issue or share your logs from
+8. This is a beta. If something crashes or misbehaves, please open an issue or share your logs from
    Settings → Diagnostics, and include your bike model and firmware if you can.
 
 ---
@@ -276,10 +225,7 @@ For the Enduro R selection, follow [Build it yourself](#build-it-yourself) to bu
 
 Grab the APK from the [latest upstream release](https://github.com/Pavanayi1/KTM-Nav-GEN3/releases/latest),
 copy it to your phone and open it (you'll need to allow "install from unknown sources").
-First-ever pairing needs the physical "add device"
-confirmation on the bike's dash. Your pillion installs the **[Rider Intercom](https://github.com/Pavanayi1/intercom)** companion app
-([download APK](https://github.com/Pavanayi1/intercom/raw/main/rider-intercom.apk);
-see [Rider Intercom](#rider-intercom--talk-to-your-pillion-new-in-r76)).
+First-ever pairing needs the physical "add device" confirmation on the bike's dash.
 
 If Android says **"App blocked to protect your device"**, that's Play Protect, which blocks sideloaded apps
 that read notifications. In the Play Store open your profile → **Play Protect** → gear icon, turn off
@@ -309,13 +255,14 @@ select **Enduro R**, pair the dash again and use **Restore rides from a backup**
 
 Install to a connected phone with `adb install -r app/build/outputs/apk/debug/app-debug.apk`.
 
-**Optional — the full analytics map.** Get a free key at console.cloud.google.com, enable "Maps SDK for
-Android", restrict it to package `com.navigator.app` plus your keystore's SHA-1, then add
-`MAPS_API_KEY=your-key` to `local.properties` before building.
+The optional Google Maps view requires a Maps SDK for Android key restricted to `com.navigator.app`
+and your keystore's SHA-1. Add `MAPS_API_KEY=your-key` to `local.properties` before building.
+Map tiles and live traffic depend on Google Play services and connectivity. The app uses its built-in
+route sketch with the key unset.
 
-On the phone: enable **Notification access** (required to mirror navigation and notifications); enable
-**Accessibility** only if you want the handlebar remote to control other apps; and disable battery
-optimisation so the app stays connected in the background.
+Enable **Notification access** to mirror navigation and notifications. Enable **Accessibility** if you
+want Controller mode to operate other apps. Battery optimisation can interrupt the Bluetooth connection
+when Navigator is in the background.
 
 ## The turn-icon model (`ml/`)
 

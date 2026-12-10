@@ -1,5 +1,15 @@
 # Changelog
 
+## 0.3.2-beta (Enduro fork)
+
+- Remove Gemini summaries and keep the notification feed local.
+- Remove the draw-over-other-apps permission.
+- Keep the handlebar mode picker and navigation shortcuts inside the visible app.
+- Remove the built-in Rider Intercom and its microphone access.
+- Exclude pairing keys and other app data from Android backup and device transfer. Ride ZIP
+  export and restore remain available from Settings.
+- Remove notification and navigation content from new diagnostic events.
+
 ## 0.3.1-beta (Enduro fork)
 
 - Select **Enduro R** during setup or in **Settings → Your KTM** for the Enduro home card.

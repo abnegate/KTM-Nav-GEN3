@@ -8,10 +8,7 @@ import com.navigator.app.controller.RemoteMode
 import com.navigator.app.ui.components.BikeModel
 
 /**
- * Single place for all persisted app configuration: bonded bike address,
- * Gemini API key, notification source apps, nav-app override, and preferred
- * call-audio device. Backed by EncryptedSharedPreferences since the Gemini
- * key is a secret worth protecting at rest.
+ * Stores local app configuration and the state needed to reconnect to the dash.
  */
 class AppSettings(context: Context) {
 
@@ -35,20 +32,21 @@ class AppSettings(context: Context) {
             EncryptedSharedPreferences.PrefValueEncryptionScheme.AES256_GCM
         )
         val store = open(SETTINGS_STORE)
-        // Same reasoning as the pairing store: this one holds the brand choice,
-        // rider name, Gemini key and every toggle. Carry it over once from the
-        // pre-rename store rather than resetting everyone's setup.
+        // Preserve setup and feature preferences from the pre-rename store.
         if (store.all.isEmpty()) {
-            runCatching { open(LEGACY_SETTINGS_STORE) }.getOrNull()?.let { copyInto(it, store) }
+            runCatching { open(LEGACY_SETTINGS_STORE) }.getOrNull()?.let { legacy ->
+                removeRetiredGeminiSettings(legacy, LEGACY_GEMINI_KEY, LEGACY_GEMINI_MODEL)
+                copyInto(legacy, store)
+            }
+        } else {
+            removeRetiredGeminiSettings(store, LEGACY_GEMINI_KEY, LEGACY_GEMINI_MODEL)
         }
         store
     }
 
-    // Plain (unencrypted) prefs for non-secret pairing state. EncryptedSharedPreferences
-    // is deprecated and prone to silent corruption/reset on some devices; the
-    // "have we paired this bike before" flag MUST persist reliably, because if it
-    // doesn't the app re-triggers the bike's physical "add device" prompt on every
-    // reconnect and the handshake stalls at "handshaking". None of this is secret.
+    // Local pairing state includes session keys and is excluded from Android backup
+    // and device transfer. Persisting it across in-place updates avoids asking for
+    // the dash's pairing confirmation on every reconnect.
     private val pairingPrefs: SharedPreferences =
         context.getSharedPreferences("navigator_pairing", Context.MODE_PRIVATE).also {
             migrateLegacyStore(context, it)
@@ -80,25 +78,6 @@ class AppSettings(context: Context) {
             pairingPrefs.edit().putString(KEY_BONDED_NAME, value).commit()
             runCatching { prefs.edit().remove(KEY_BONDED_NAME).apply() }
         }
-
-    var geminiApiKey: String?
-        get() = prefs.getString(KEY_GEMINI_KEY, null)
-        set(value) = prefs.edit().putString(KEY_GEMINI_KEY, value).apply()
-
-    /**
-     * Model names the rider typed in by hand, kept so a newly-released Gemini
-     * model stays in the picker once it's been entered. Plain store: not
-     * secret, and it must survive the encrypted-prefs reset described above.
-     */
-    var customGeminiModels: Set<String>
-        get() = pairingPrefs.getStringSet(KEY_GEMINI_CUSTOM_MODELS, emptySet()) ?: emptySet()
-        set(value) = pairingPrefs.edit().putStringSet(KEY_GEMINI_CUSTOM_MODELS, value).apply()
-
-    /** Gemini model used for notification summaries (see [GEMINI_MODELS]). */
-    var geminiModel: String
-        get() = (prefs.getString(KEY_GEMINI_MODEL, DEFAULT_GEMINI_MODEL) ?: DEFAULT_GEMINI_MODEL)
-            .let { if (it in RETIRED_GEMINI_MODELS) DEFAULT_GEMINI_MODEL else it }
-        set(value) = prefs.edit().putString(KEY_GEMINI_MODEL, value).apply()
 
     /** Whether the first-run onboarding (name + permissions) has been completed. */
     var onboardingComplete: Boolean
@@ -433,19 +412,32 @@ class AppSettings(context: Context) {
          * before" flag and the 16-key session pool - lose it and the rider is
          * thrown back to the pairing screen and has to re-confirm "add device"
          * on the dash. So on first construction, if the current store is empty
-         * and a store under the previous name exists, copy every value across
-         * (and leave the old file alone, so a downgrade still works).
+         * and a store under the previous name exists, copy values across.
          */
         private var migrationChecked = false
 
         private fun migrateLegacyStore(context: Context, current: SharedPreferences) {
             if (migrationChecked) return
             migrationChecked = true
-            if (current.all.isNotEmpty()) return
+            val needsMigration = current.all.isEmpty()
+            removeRetiredGeminiSettings(current, LEGACY_GEMINI_CUSTOM_MODELS)
+            if (!needsMigration) return
             val legacy = runCatching {
                 context.getSharedPreferences(LEGACY_PAIRING_STORE, Context.MODE_PRIVATE)
             }.getOrNull() ?: return
+            removeRetiredGeminiSettings(legacy, LEGACY_GEMINI_CUSTOM_MODELS)
             copyInto(legacy, current)
+        }
+
+        private fun removeRetiredGeminiSettings(
+            store: SharedPreferences,
+            vararg keys: String,
+        ) {
+            val obsolete = keys.filter(store::contains)
+            if (obsolete.isEmpty()) return
+            val editor = store.edit()
+            obsolete.forEach(editor::remove)
+            editor.apply()
         }
 
         /** Copy every entry from [from] into [into]; no-op if [from] is empty/unreadable. */
@@ -476,55 +468,17 @@ class AppSettings(context: Context) {
         // setting. Safe to delete once nobody is updating from a pre-rename build.
         private const val LEGACY_PAIRING_STORE = "opendash_pairing"
         private const val LEGACY_SETTINGS_STORE = "opendash_settings"
+        private const val LEGACY_GEMINI_KEY = "gemini_api_key"
+        private const val LEGACY_GEMINI_MODEL = "gemini_model"
+        private const val LEGACY_GEMINI_CUSTOM_MODELS = "gemini_custom_models"
 
         private const val KEY_BONDED_ADDRESS = "bonded_device_address"
         private const val KEY_BONDED_NAME = "bonded_device_name"
-        private const val KEY_GEMINI_KEY = "gemini_api_key"
-        private const val KEY_GEMINI_MODEL = "gemini_model"
-        private const val KEY_GEMINI_CUSTOM_MODELS = "gemini_custom_models"
         private const val KEY_ONBOARDING_COMPLETE = "onboarding_complete"
         private const val KEY_USER_NAME = "user_name"
         private const val KEY_BRAND = "brand"
         private const val KEY_BIKE_MODEL = "bike_model"
 
-        const val DEFAULT_GEMINI_MODEL = "gemini-2.5-flash"
-
-        /**
-         * Models Google has since retired. Confirmed against the live API on
-         * 2026-09-11: generateContent answers
-         * "This model models/gemini-2.0-flash is no longer available" for each
-         * of these. A rider who picked one before it was retired would
-         * otherwise get a silent 404 and a permanently empty summary, so these
-         * are mapped back to the default on read.
-         */
-        private val RETIRED_GEMINI_MODELS = setOf(
-            "gemini-2.0-flash",
-            "gemini-2.0-flash-lite",
-            "gemini-1.5-flash",
-            "gemini-1.5-pro",
-        )
-
-        /**
-         * Built-in Gemini model choices for notification summaries. Google ships
-         * new models faster than this app ships builds, so this list is only a
-         * convenience - anything typed into "Custom model…" is stored in
-         * [customGeminiModels] and offered here from then on, which means a new
-         * model name never needs an app update. The name is passed straight to
-         * the REST endpoint, so whatever Google publishes works as-is.
-         */
-        val GEMINI_MODELS = listOf(
-            "gemini-flash-latest",
-            "gemini-pro-latest",
-            "gemini-3.6-flash",
-            "gemini-3.5-flash",
-            "gemini-3.5-flash-lite",
-            "gemini-2.5-pro",
-            "gemini-2.5-flash",
-            "gemini-2.5-flash-lite",
-        )
-
-        /** Sentinel row in the model picker that opens the free-text entry. */
-        const val GEMINI_MODEL_CUSTOM = "__custom__"
         private const val KEY_NOTIFICATION_APPS = "notification_source_apps"
         private const val KEY_NAV_APP_OVERRIDE = "nav_app_override"
         private const val KEY_CALL_AUDIO_DEVICE = "call_audio_device"
