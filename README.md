@@ -82,8 +82,9 @@ bike — KTM dark and orange, Husqvarna light and blue. You pick on first run an
 | **Music** | tap = volume up · double-tap = next track | tap = volume down · double-tap = previous | play / pause | — |
 | **Bike (off)** | — | — | — | the buttons go back to the bike |
 
-Long-press **Down** while Navigator is visible to open Google Maps. Dash shortcuts to Home and Work also
-require Navigator to be visible. The optional accessibility service supports **Controller** mode in other apps.
+Long-press **Down** in **Controller** or **Music** mode while Navigator is visible to open Google Maps.
+Dash shortcuts to Home and Work also require Navigator to be visible. The **Controller** D-pad requires
+the Accessibility service inside Navigator and in other apps.
 
 **Turn sounds.** Optional stereo approach beeps — left ear for a left turn, right for a right — that
 speed up as you near the corner and go quiet when you stop. Adjustable volume, swappable channels.
@@ -158,9 +159,10 @@ remote can reach, and Settings split into eight labelled groups.
 - Navigator has no account or telemetry. Notification handling, turn-icon recognition, ride recording and
   analytics run on the phone. The app mirrors guidance and selected notifications to the paired dash over
   Bluetooth.
-- Optional live weather sends a coarse location to Open-Meteo. The optional Google Maps view uses
-  the Maps SDK to render map tiles and live traffic. External navigation apps manage their own
-  network access.
+- Optional live weather sends the phone's last known latitude and longitude to Open-Meteo, rounded to
+  four decimal places. With precise location access, this means latitude can be shared in roughly
+  11-metre increments. The optional Google Maps view uses the Maps SDK to render map tiles and live
+  traffic. External navigation apps manage their own network access.
 - Android cloud backup and device transfer are disabled for app data, including dash pairing keys.
   To transfer rides, use **Back up all rides (.zip)** and **Restore rides from a backup**. The archive
   contains rides and ride sensor data.
@@ -260,9 +262,9 @@ and your keystore's SHA-1. Add `MAPS_API_KEY=your-key` to `local.properties` bef
 Map tiles and live traffic depend on Google Play services and connectivity. The app uses its built-in
 route sketch with the key unset.
 
-Enable **Notification access** to mirror navigation and notifications. Enable **Accessibility** if you
-want Controller mode to operate other apps. Battery optimisation can interrupt the Bluetooth connection
-when Navigator is in the background.
+Enable **Notification access** to mirror navigation and notifications. Enable **Accessibility** to use
+the Controller D-pad inside Navigator or in other apps. Battery optimisation can interrupt the Bluetooth
+connection when Navigator is in the background.
 
 ## The turn-icon model (`ml/`)
 
