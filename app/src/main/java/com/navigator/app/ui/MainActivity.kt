@@ -20,6 +20,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
@@ -375,7 +376,7 @@ private fun NavigatorApp(
     }
     var bikeModel by remember(settings) { mutableStateOf(settings.bikeModel) }
     var remoteMode by remember(settings) { mutableStateOf(settings.remoteMode) }
-    val showRemotePicker by BccuConnectionService.remotePickerVisible.collectAsState()
+    val remotePicker by BccuConnectionService.remotePickerSession.collectAsState()
     val context = LocalContext.current
     val onRemoteModeChange: (RemoteMode) -> Unit = { mode ->
         settings.remoteMode = mode
@@ -599,15 +600,19 @@ private fun NavigatorApp(
             ConnectGreeting(name = settings.userName?.trim().orEmpty())
         }
       }
-        if (showRemotePicker) {
-            RemoteModeDialog(
-                current = remoteMode,
-                onSelect = { mode ->
-                    onRemoteModeChange(mode)
-                    BccuConnectionService.dismissRemoteModePicker()
-                },
-                onDismiss = BccuConnectionService::dismissRemoteModePicker,
-            )
+        remotePicker?.let { session ->
+            key(session) {
+                RemoteModeDialog(
+                    session = session,
+                    current = remoteMode,
+                    onSelect = { mode ->
+                        if (BccuConnectionService.dismissRemoteModePicker(session)) {
+                            onRemoteModeChange(mode)
+                        }
+                    },
+                    onDismiss = { BccuConnectionService.dismissRemoteModePicker(session) },
+                )
+            }
         }
     }
 }

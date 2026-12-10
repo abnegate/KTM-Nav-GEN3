@@ -21,6 +21,7 @@ import androidx.lifecycle.LifecycleService
 import androidx.lifecycle.lifecycleScope
 import com.navigator.app.R
 import com.navigator.app.controller.RemoteMode
+import com.navigator.app.controller.RemoteModePicker
 import com.navigator.app.logging.AppLogger
 import com.navigator.app.settings.AppSettings
 import com.navigator.app.ui.AppForegroundState
@@ -121,18 +122,17 @@ class BccuConnectionService : LifecycleService() {
         private val _connectionState = MutableStateFlow(ConnectionState.DISCONNECTED)
         val connectionState: StateFlow<ConnectionState> = _connectionState
 
-        private val _remotePickerVisible = MutableStateFlow(false)
-        val remotePickerVisible: StateFlow<Boolean> = _remotePickerVisible
-
-        private val _remotePickerButtons = MutableSharedFlow<BccuProtocol.HandlebarButton>(extraBufferCapacity = 8)
-        val remotePickerButtons: SharedFlow<BccuProtocol.HandlebarButton> = _remotePickerButtons
+        private val remotePicker = RemoteModePicker()
+        internal val remotePickerSession: StateFlow<RemoteModePicker.Session?> = remotePicker.session
 
         fun showRemoteModePicker() {
-            if (AppForegroundState.isForeground) _remotePickerVisible.value = true
+            if (AppForegroundState.isForeground) remotePicker.show()
         }
 
+        internal fun dismissRemoteModePicker(session: RemoteModePicker.Session): Boolean = remotePicker.dismiss(session)
+
         fun dismissRemoteModePicker() {
-            _remotePickerVisible.value = false
+            remotePickerSession.value?.let(remotePicker::dismiss)
         }
 
         /** Recognised handlebar gestures (single/double/long). The accessibility
@@ -389,10 +389,15 @@ class BccuConnectionService : LifecycleService() {
     private var tempSecret: ByteArray? = null
     private var sessionKeys: List<ByteArray>? = null
     private var activeSessionKey: ByteArray? = null
+
+    private data class Press(
+        val timestamp: Long,
+        val owner: RemoteModePicker.Session?,
+    )
+
     private var lastRcmMask: Int = 0
-    /** Calibration timing: when the RCM mask last changed, and when each button was last pressed. */
     private var lastRcmChangeMs: Long = 0
-    private val rcmPressAtMs = java.util.EnumMap<BccuProtocol.HandlebarButton, Long>(BccuProtocol.HandlebarButton::class.java)
+    private val rcmPresses = java.util.EnumMap<BccuProtocol.HandlebarButton, Press>(BccuProtocol.HandlebarButton::class.java)
     private var clearJob: Job? = null
     private var marqueeJob: Job? = null
     /**
@@ -1339,6 +1344,7 @@ class BccuConnectionService : LifecycleService() {
         // log alone, press DURATION (press->release gap), whether the dash repeats
         // while a button is held, and the interval between rapid multi-clicks.
         val now = android.os.SystemClock.elapsedRealtime()
+        val pickerAtEdge = if (AppForegroundState.isForeground) remotePickerSession.value else null
         val dtMask = if (lastRcmMask != mask) now - lastRcmChangeMs else 0
         // Only when the mask actually CHANGED. The dash streams RCM
         // indications continuously (~7-10 Hz) whether or not a button moved,
@@ -1357,12 +1363,15 @@ class BccuConnectionService : LifecycleService() {
             val wasPressed = (lastRcmMask shr button.bitIndex) and 1 == 1
             val isPressed = (mask shr button.bitIndex) and 1 == 1
             if (!wasPressed && isPressed) {
-                rcmPressAtMs[button] = now
+                rcmPresses[button] = Press(now, pickerAtEdge)
                 AppLogger.log("RCMcal", "PRESS   ${button.name}")
             } else if (wasPressed && !isPressed) {
-                val heldMs = rcmPressAtMs[button]?.let { now - it } ?: 0L
+                val press = rcmPresses.remove(button)
+                val heldMs = press?.let { now - it.timestamp } ?: 0L
                 AppLogger.log("RCMcal", "RELEASE ${button.name} held=${heldMs}ms")
-                mainHandler.post { recognizeRelease(button, heldMs) }
+                if (!remotePicker.routeRelease(button, press?.owner, pickerAtEdge)) {
+                    mainHandler.post { recognizeRelease(button, heldMs) }
+                }
             }
         }
         if (lastRcmMask != mask) lastRcmChangeMs = now
@@ -1394,11 +1403,6 @@ class BccuConnectionService : LifecycleService() {
 
     /** Main-thread. Classify a release into SINGLE / DOUBLE / LONG and emit it. */
     private fun recognizeRelease(button: BccuProtocol.HandlebarButton, heldMs: Long) {
-        if (_remotePickerVisible.value && AppForegroundState.isForeground) {
-            _remotePickerButtons.tryEmit(button)
-            return
-        }
-
         if (heldMs >= LONG_PRESS_MS) {
             pendingSingle.remove(button)?.let { mainHandler.removeCallbacks(it) }
             emitGesture(button, com.navigator.app.controller.GestureKind.LONG)
@@ -1431,7 +1435,7 @@ class BccuConnectionService : LifecycleService() {
         val down = BccuProtocol.HandlebarButton.DOWN
         val long = com.navigator.app.controller.GestureKind.LONG
 
-        if (_remotePickerVisible.value) return
+        if (remotePickerSession.value != null) return
         if (g.button == up && g.kind == long) {
             if (requireVisibleForLaunch()) {
                 pendingSingle.values.forEach(mainHandler::removeCallbacks)

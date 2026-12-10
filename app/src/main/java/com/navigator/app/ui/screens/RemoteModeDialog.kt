@@ -26,25 +26,26 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
-import com.navigator.app.ble.BccuConnectionService
 import com.navigator.app.ble.BccuProtocol.HandlebarButton
 import com.navigator.app.controller.RemoteMode
+import com.navigator.app.controller.RemoteModePicker
 import com.navigator.app.ui.theme.Barlow
 import com.navigator.app.ui.theme.BarlowCondensed
 import com.navigator.app.ui.theme.Ktm
 
 @Composable
 internal fun RemoteModeDialog(
+    session: RemoteModePicker.Session,
     current: RemoteMode,
     onSelect: (RemoteMode) -> Unit,
     onDismiss: () -> Unit,
 ) {
-    var highlighted by remember(current) { mutableStateOf(current) }
+    var highlighted by remember(session, current) { mutableStateOf(current) }
     val select by rememberUpdatedState(onSelect)
     val dismiss by rememberUpdatedState(onDismiss)
 
-    LaunchedEffect(Unit) {
-        BccuConnectionService.remotePickerButtons.collect { button ->
+    LaunchedEffect(session) {
+        for (button in session.buttons) {
             when (button) {
                 HandlebarButton.UP -> {
                     highlighted = RemoteMode.entries[(highlighted.ordinal - 1).coerceAtLeast(0)]
