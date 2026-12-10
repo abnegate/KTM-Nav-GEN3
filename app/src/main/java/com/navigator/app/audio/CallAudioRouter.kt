@@ -1,5 +1,6 @@
 package com.navigator.app.audio
 
+import android.bluetooth.BluetoothClass
 import android.bluetooth.BluetoothDevice
 import android.content.Context
 import android.media.AudioDeviceInfo
@@ -76,9 +77,12 @@ class CallAudioRouter(private val context: Context) {
     }
 
     /** Bonded Bluetooth audio devices, for the Settings picker. */
-    fun bondedAudioDevices(bondedDevices: Set<BluetoothDevice>): List<BluetoothDevice> {
-        return bondedDevices.filter { device ->
-            device.bluetoothClass?.hasService(android.bluetooth.BluetoothClass.Service.AUDIO) == true
+    fun bondedAudioDevices(bondedDevices: Set<BluetoothDevice>): List<BluetoothDevice> =
+        bondedDevices.filter { device ->
+            try {
+                device.bluetoothClass?.hasService(BluetoothClass.Service.AUDIO) == true
+            } catch (_: SecurityException) {
+                false
+            }
         }
-    }
 }

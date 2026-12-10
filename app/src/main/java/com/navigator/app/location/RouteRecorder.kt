@@ -210,14 +210,19 @@ class RouteRecorder(private val context: Context) : LocationListener {
 
     /** (Re)subscribe GPS at the cadence matching the current power state. */
     private fun requestUpdates() {
-        val lm = context.getSystemService(Context.LOCATION_SERVICE) as LocationManager
+        val locationManager = context.getSystemService(Context.LOCATION_SERVICE) as LocationManager
         charging = isCharging()
-        runCatching { lm.removeUpdates(this) }
-        val (interval, minDist) =
-            if (charging) FAST_INTERVAL_MS to FAST_MIN_DISTANCE_M
-            else SLOW_INTERVAL_MS to SLOW_MIN_DISTANCE_M
+        runCatching { locationManager.removeUpdates(this) }
+        val (interval, distance) =
+            if (charging) {
+                FAST_INTERVAL_MS to FAST_MIN_DISTANCE_M
+            } else {
+                SLOW_INTERVAL_MS to SLOW_MIN_DISTANCE_M
+            }
         try {
-            lm.requestLocationUpdates(LocationManager.GPS_PROVIDER, interval, minDist, this)
+            locationManager.requestLocationUpdates(LocationManager.GPS_PROVIDER, interval, distance, this)
+        } catch (e: SecurityException) {
+            AppLogger.log("Route", "!! Location permission denied while requesting GPS updates: $e")
         } catch (e: Exception) {
             AppLogger.log("Route", "!! requestLocationUpdates failed: $e")
         }
