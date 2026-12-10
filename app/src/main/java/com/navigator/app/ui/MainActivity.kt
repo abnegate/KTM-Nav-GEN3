@@ -1,11 +1,13 @@
 package com.navigator.app.ui
 
 import android.Manifest
+import android.content.ActivityNotFoundException
 import android.content.Intent
 import android.net.Uri
 import android.os.Build
 import android.os.Bundle
 import android.provider.Settings
+import android.widget.Toast
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
 import androidx.activity.result.contract.ActivityResultContracts
@@ -22,17 +24,20 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.core.content.ContextCompat
 import androidx.core.view.WindowCompat
 import androidx.lifecycle.lifecycleScope
+import com.navigator.app.R
 import com.navigator.app.audio.CallAudioRouter
 import com.navigator.app.audio.MediaControlBridge
 import com.navigator.app.ble.BccuConnectionService
 import com.navigator.app.ble.BccuProtocol
 import com.navigator.app.controller.ControllerScreen
 import com.navigator.app.controller.ControllerStateMachine
+import com.navigator.app.controller.RemoteControlAccessibilityService
 import com.navigator.app.controller.RemoteMode
 import com.navigator.app.logging.AppLogger
 import com.navigator.app.notifications.NotificationRepository
@@ -371,9 +376,17 @@ private fun NavigatorApp(
     var bikeModel by remember(settings) { mutableStateOf(settings.bikeModel) }
     var remoteMode by remember(settings) { mutableStateOf(settings.remoteMode) }
     val showRemotePicker by BccuConnectionService.remotePickerVisible.collectAsState()
+    val context = LocalContext.current
     val onRemoteModeChange: (RemoteMode) -> Unit = { mode ->
         settings.remoteMode = mode
         remoteMode = mode
+        if (mode.needsAccessibilitySetup { RemoteControlAccessibilityService.isEnabled(context) }) {
+            try {
+                context.startActivity(Intent(Settings.ACTION_ACCESSIBILITY_SETTINGS))
+            } catch (_: ActivityNotFoundException) {
+                Toast.makeText(context, R.string.accessibility_settings_unavailable, Toast.LENGTH_SHORT).show()
+            }
+        }
     }
     val onBikeModelChange: (BikeModel) -> Unit = { model ->
         settings.bikeModel = model
@@ -400,7 +413,6 @@ private fun NavigatorApp(
     // DEV pill (dev mode) - back returns to whichever opened it.
     var devReturnRoute by remember { mutableStateOf(AppRoute.SETTINGS) }
     var analyticsFile by remember { mutableStateOf<java.io.File?>(null) }
-    val context = androidx.compose.ui.platform.LocalContext.current
     // Reactively observe the controller state instead of polling it - Compose
     // now recomposes only when screen/selection actually changes.
     val uiState by stateMachine.state.collectAsState()

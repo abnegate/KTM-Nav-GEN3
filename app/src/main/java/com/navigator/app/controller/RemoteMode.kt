@@ -9,6 +9,8 @@ enum class RemoteMode(
     OFF("off", "Bike (off)"),
     ;
 
+    internal fun needsAccessibilitySetup(isEnabled: () -> Boolean): Boolean = this == CONTROLLER && !isEnabled()
+
     companion object {
         fun fromId(id: String?): RemoteMode =
             when (id) {

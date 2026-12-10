@@ -42,6 +42,8 @@ class RemoteControlAccessibilityService : AccessibilityService() {
         @Volatile var isRunning: Boolean = false
             private set
 
+        fun isEnabled(context: Context): Boolean = isRunning || isEnabledInSettings(context)
+
         /**
          * Whether the rider still has our accessibility service ticked in
          * Android's own settings. [isRunning] only tells us about THIS process:

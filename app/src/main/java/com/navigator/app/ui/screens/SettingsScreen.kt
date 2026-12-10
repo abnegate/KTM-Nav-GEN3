@@ -59,6 +59,7 @@ import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleEventObserver
 import com.navigator.app.ble.BccuConnectionService
 import com.navigator.app.ble.BccuProtocol
+import com.navigator.app.controller.RemoteControlAccessibilityService
 import com.navigator.app.controller.RemoteMode
 import com.navigator.app.settings.AppSettings
 import com.navigator.app.ui.components.BikeModel
@@ -145,10 +146,9 @@ fun SettingsScreen(
     var workAddress by remember { mutableStateOf(settings.workAddress) }
     // Ask Android, not just our own in-process flag: isRunning is false during
     // any rebind, and can't see the OEM battery manager having unticked us.
-    fun accessibilityLive() =
-        com.navigator.app.controller.RemoteControlAccessibilityService.isRunning ||
-            com.navigator.app.controller.RemoteControlAccessibilityService.isEnabledInSettings(context)
-    var accessibilityGranted by remember { mutableStateOf(accessibilityLive()) }
+    var accessibilityGranted by remember {
+        mutableStateOf(RemoteControlAccessibilityService.isEnabled(context))
+    }
     var dialog by remember { mutableStateOf(SettingsDialog.NONE) }
 
     // Ride backup / restore. Both go through the system picker so the rider
@@ -238,7 +238,7 @@ fun SettingsScreen(
             if (event == Lifecycle.Event.ON_RESUME) {
                 notificationAccessGranted =
                     NotificationManagerCompat.getEnabledListenerPackages(context).contains(context.packageName)
-                accessibilityGranted = accessibilityLive()
+                accessibilityGranted = RemoteControlAccessibilityService.isEnabled(context)
             }
         }
         lifecycleOwner.lifecycle.addObserver(observer)
@@ -692,9 +692,6 @@ fun SettingsScreen(
                             remoteMode == RemoteMode.CONTROLLER,
                             { enabled ->
                                 onRemoteModeChange(if (enabled) RemoteMode.CONTROLLER else RemoteMode.MUSIC)
-                                if (enabled && !accessibilityGranted) {
-                                    context.startActivity(Intent(AndroidSettings.ACTION_ACCESSIBILITY_SETTINGS))
-                                }
                             },
                         )
                     }

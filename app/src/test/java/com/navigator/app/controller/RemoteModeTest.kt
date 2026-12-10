@@ -1,6 +1,8 @@
 package com.navigator.app.controller
 
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertSame
+import org.junit.Assert.assertTrue
 import org.junit.Test
 
 class RemoteModeTest {
@@ -19,5 +21,17 @@ class RemoteModeTest {
         assertSame(RemoteMode.CONTROLLER, RemoteMode.fromId("gamepad"))
         assertSame(RemoteMode.CONTROLLER, RemoteMode.fromId("dash"))
         assertSame(RemoteMode.MUSIC, RemoteMode.fromId("media"))
+    }
+
+    @Test
+    fun choosingControllerRequiresSetupOnlyWhenAccessibilityIsDisabled() {
+        assertTrue(RemoteMode.CONTROLLER.needsAccessibilitySetup { false })
+        assertFalse(RemoteMode.CONTROLLER.needsAccessibilitySetup { true })
+    }
+
+    @Test
+    fun musicAndBikeModesNeverRequestAccessibilitySetup() {
+        assertFalse(RemoteMode.MUSIC.needsAccessibilitySetup { error("Music should not check accessibility") })
+        assertFalse(RemoteMode.OFF.needsAccessibilitySetup { error("Bike mode should not check accessibility") })
     }
 }
