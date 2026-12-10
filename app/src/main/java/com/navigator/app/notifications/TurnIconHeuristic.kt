@@ -71,20 +71,17 @@ object TurnIconHeuristic {
     private const val STRAIGHT_TOP_MAX = 1.35
 
     fun guessDirection(context: Context, sbn: StatusBarNotification): BccuProtocol.TurnIcon? {
-        // The parsed text is logged alongside the verdict: when this mapping
-        // goes wrong on a rider's phone, the log has to show WHAT was parsed,
-        // not just what it decided. Diagnosing the "destination flag for a
-        // whole ride" report needed exactly this line and it wasn't there.
         val maneuverText = collectText(sbn)
         parseManeuverFromText(maneuverText)?.let {
-            AppLogger.log("TurnIcon", "Maneuver from text \"${maneuverText.trim().take(80)}\" -> ${it.name}")
+            AppLogger.log("TurnIcon", "Maneuver from text -> ${it.name}")
             return it
         }
 
         val bitmap = loadIconBitmap(context, sbn) ?: return null
 
         // 1. User's manual calibration (exact per-bitmap override) wins.
-        IconHashCache.lookup(bitmap, context)?.let { return it }
+        val hash = IconHashCache.hashBitmap(bitmap)
+        val calibration = IconHashCache.lookup(hash, context)
 
         // 1b. Is this even a maneuver icon? Maps posts street-view photos,
         // traffic-incident badges and avatars through the same slot, and the
@@ -92,7 +89,9 @@ object TurnIconHeuristic {
         // halves, so it always resolved to SOME turn and put a confident,
         // completely wrong arrow on the dash. Leaving the arrow untouched is
         // the right answer for a notification that isn't a maneuver.
-        if (!looksLikeManeuverIcon(bitmap)) return null
+        if (calibration == null && !looksLikeManeuverIcon(bitmap)) return null
+        IconHashCache.rememberCandidate(hash, bitmap)
+        if (calibration != null) return calibration
 
         // 2. On-device TFLite classifier (ported from the KTM Gen-3 companion
         //    app). Purpose-trained on nav maneuver icons, so it recognises the
@@ -312,15 +311,12 @@ object TurnIconHeuristic {
         return null
     }
 
-    /** Public wrapper: render a nav notification's large maneuver icon to the sampled bitmap (for debug capture). */
-    fun loadManeuverBitmap(context: Context, sbn: StatusBarNotification): Bitmap? = loadIconBitmap(context, sbn)
-
     private fun loadIconBitmap(context: Context, sbn: StatusBarNotification): Bitmap? {
         val icon = sbn.notification.getLargeIcon() ?: return null
         val drawable = try {
             icon.loadDrawable(context)
         } catch (e: Exception) {
-            AppLogger.log("TurnIcon", "!! Failed to load notification icon: $e")
+            AppLogger.log("TurnIcon", "!! Failed to load notification icon (${e.javaClass.simpleName})")
             null
         } ?: return null
         return drawableToBitmap(drawable)
@@ -334,7 +330,7 @@ object TurnIconHeuristic {
             drawable.draw(canvas)
             bitmap
         } catch (e: Exception) {
-            AppLogger.log("TurnIcon", "!! Failed to render icon to bitmap: $e")
+            AppLogger.log("TurnIcon", "!! Failed to render icon to bitmap (${e.javaClass.simpleName})")
             null
         }
     }

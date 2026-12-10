@@ -1,7 +1,6 @@
 package com.navigator.app.ui.screens
 
 import android.content.Intent
-import android.provider.Settings as AndroidSettings
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.animation.AnimatedContent
@@ -11,15 +10,19 @@ import androidx.compose.animation.fadeOut
 import androidx.compose.animation.slideInHorizontally
 import androidx.compose.animation.slideOutHorizontally
 import androidx.compose.animation.togetherWith
+import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ColumnScope
+import androidx.compose.foundation.layout.IntrinsicSize
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
@@ -28,11 +31,14 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.systemBarsPadding
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.selection.selectable
+import androidx.compose.foundation.selection.selectableGroup
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.Icon
+import androidx.compose.material3.LocalTextStyle
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.OutlinedTextFieldDefaults
 import androidx.compose.material3.Text
@@ -46,27 +52,39 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalLifecycleOwner
+import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontStyle
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.ImeAction
+import androidx.compose.ui.text.rememberTextMeasurer
 import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleEventObserver
 import com.navigator.app.settings.AppSettings
 import com.navigator.app.ui.NavigatorPermissions
+import com.navigator.app.ui.components.BikeBitmaps
+import com.navigator.app.ui.components.BikeModel
 import com.navigator.app.ui.components.Eyebrow
 import com.navigator.app.ui.components.KtmOutlineButton
 import com.navigator.app.ui.components.KtmPrimaryButton
+import com.navigator.app.ui.components.bikeArtFor
 import com.navigator.app.ui.theme.Barlow
 import com.navigator.app.ui.theme.BarlowCondensed
+import com.navigator.app.ui.theme.Brand
 import com.navigator.app.ui.theme.JetBrainsMono
 import com.navigator.app.ui.theme.Ktm
 import com.navigator.app.ui.theme.NavIcons
+import android.provider.Settings as AndroidSettings
 
 /**
  * First-run onboarding: a five-step walkthrough — brand welcome, two feature
@@ -85,7 +103,12 @@ private const val STEP_NAME = 5
 private const val STEP_PERMISSIONS = 6
 
 @Composable
-fun OnboardingScreen(settings: AppSettings, onComplete: () -> Unit) {
+fun OnboardingScreen(
+    settings: AppSettings,
+    bikeModel: BikeModel,
+    onBikeModelChange: (BikeModel) -> Unit,
+    onComplete: () -> Unit,
+) {
     var step by remember { mutableIntStateOf(0) }
     var userName by remember { mutableStateOf(settings.userName ?: "") }
 
@@ -155,9 +178,9 @@ fun OnboardingScreen(settings: AppSettings, onComplete: () -> Unit) {
                         step = 2,
                         eyebrow = "Handlebar remote",
                         headline = "Control it\nfrom the bar.",
-                        body = "Long-press Up on the bars to switch the four buttons between a D-pad for " +
-                            "your phone, music control, or handing them back to the bike. Long-press Down " +
-                            "opens Google Maps.",
+                        body =
+                            "With Navigator open, long-press Up or tap Remote to choose what the buttons control. " +
+                                "Long-press Down in Controller or Music mode to open Google Maps.",
                         illustration = { RemotePreview() },
                         onContinue = { step = 3 },
                     )
@@ -176,10 +199,10 @@ fun OnboardingScreen(settings: AppSettings, onComplete: () -> Unit) {
                         onContinue = { step = STEP_NAME },
                     )
                     STEP_NAME -> NameStep(
-                        settings = settings,
                         userName = userName,
+                        bikeModel = bikeModel,
+                        onBikeModelChange = onBikeModelChange,
                         onNameChange = { userName = it; settings.userName = it },
-                        onBack = { step = STEP_RIDES },
                         onContinue = { step = STEP_PERMISSIONS },
                     )
                     else -> PermissionsStep(
@@ -559,16 +582,12 @@ private fun RemoteRow(key: String, action: String) {
     }
 }
 
-/* ----------------------------------------------------------------------- */
-/* Name + permission steps                                                 */
-/* ----------------------------------------------------------------------- */
-
 @Composable
 private fun ColumnScope.NameStep(
-    settings: AppSettings,
     userName: String,
+    bikeModel: BikeModel,
+    onBikeModelChange: (BikeModel) -> Unit,
     onNameChange: (String) -> Unit,
-    onBack: () -> Unit,
     onContinue: () -> Unit,
 ) {
     Column(modifier = Modifier.weight(1f).verticalScroll(rememberScrollState())) {
@@ -596,68 +615,140 @@ private fun ColumnScope.NameStep(
             colors = ktmFieldColors(),
             modifier = Modifier.fillMaxWidth(),
         )
-        // Which KTM: picks the home card's art ("READY TO RACE" for the Duke).
-        // Husqvarna has one artwork, so the question is KTM-only.
-        if (Ktm.current.brand == com.navigator.app.ui.theme.Brand.KTM) {
+        if (Ktm.current.brand == Brand.KTM) {
             Spacer(Modifier.height(26.dp))
             Eyebrow("Which KTM do you ride?", color = Ktm.Dim, fontSize = 11, letterSpacing = 1.5)
             Spacer(Modifier.height(10.dp))
-            BikeModelPicker(settings)
+            BikeModelPicker(selectedModel = bikeModel, onSelect = onBikeModelChange)
         }
     }
     StepFooter(step = STEP_NAME, label = "Continue", enabled = userName.isNotBlank(), onContinue = onContinue)
 }
 
-/**
- * Two picture cards, Duke and Adventure. The choice is saved the moment it's
- * tapped (like the name field above), so "Back" or leaving mid-wizard keeps it.
- * Also used by Settings, so riders past onboarding can change it.
- */
 @Composable
-fun BikeModelPicker(settings: AppSettings, onChanged: (com.navigator.app.ui.components.BikeModel) -> Unit = {}) {
-    var model by remember { mutableStateOf(settings.bikeModel) }
-    Row(horizontalArrangement = Arrangement.spacedBy(12.dp), modifier = Modifier.fillMaxWidth()) {
-        listOf(
-            com.navigator.app.ui.components.BikeModel.DUKE,
-            com.navigator.app.ui.components.BikeModel.ADVENTURE,
-        ).forEach { option ->
-            val selected = option == model
-            val art = com.navigator.app.ui.components.bikeArtFor(com.navigator.app.ui.theme.Brand.KTM, option)
-            Column(
-                modifier = Modifier
-                    .weight(1f)
-                    .clip(RoundedCornerShape(12.dp))
-                    .background(art.cardColor)
-                    .border(
-                        if (selected) 2.dp else 1.dp,
-                        if (selected) Ktm.Orange else Ktm.Border,
-                        RoundedCornerShape(12.dp),
-                    )
-                    .clickable {
-                        model = option
-                        settings.bikeModel = option
-                        onChanged(option)
-                    }
-                    .padding(10.dp),
-                horizontalAlignment = Alignment.CenterHorizontally,
+private fun BikeModelPicker(
+    selectedModel: BikeModel,
+    onSelect: (BikeModel) -> Unit,
+) {
+    val spacing = 8.dp
+    val inset = 4.dp
+    val labels = BikeModel.entries.associateWith { it.label.uppercase() }
+    val labelStyle =
+        LocalTextStyle.current.copy(
+            fontFamily = BarlowCondensed,
+            fontWeight = FontWeight.Bold,
+            fontStyle = FontStyle.Italic,
+            fontSize = 16.sp,
+        )
+    val textMeasurer = rememberTextMeasurer()
+
+    BoxWithConstraints(Modifier.fillMaxWidth().selectableGroup()) {
+        val labelWidth =
+            with(LocalDensity.current) {
+                val spacingWidth = spacing.roundToPx() * (labels.size - 1)
+                (constraints.maxWidth - spacingWidth) / labels.size - 2 * inset.roundToPx()
+            }
+        val fitsAcross =
+            labels.values.all { label ->
+                textMeasurer.measure(label, style = labelStyle, softWrap = false).size.width <= labelWidth
+            }
+        if (fitsAcross) {
+            Row(
+                horizontalArrangement = Arrangement.spacedBy(spacing),
+                modifier = Modifier.fillMaxWidth().height(IntrinsicSize.Min),
             ) {
-                androidx.compose.foundation.Image(
-                    bitmap = com.navigator.app.ui.components.BikeBitmaps.get(
-                        androidx.compose.ui.platform.LocalContext.current, art.drawable,
-                    ),
-                    contentDescription = "KTM ${option.label}",
-                    contentScale = androidx.compose.ui.layout.ContentScale.Fit,
-                    modifier = Modifier.fillMaxWidth().height(86.dp),
-                )
-                Spacer(Modifier.height(8.dp))
-                Text(
-                    option.label.uppercase(),
-                    color = if (selected) Ktm.Orange else androidx.compose.ui.graphics.Color.White,
-                    fontFamily = BarlowCondensed, fontWeight = FontWeight.Bold,
-                    fontStyle = FontStyle.Italic, fontSize = 18.sp,
-                )
+                labels.forEach { (model, label) ->
+                    BikeModelOption(
+                        model = model,
+                        label = label,
+                        labelStyle = labelStyle,
+                        selected = model == selectedModel,
+                        compact = false,
+                        horizontalInset = inset,
+                        onSelect = { onSelect(model) },
+                        modifier = Modifier.weight(1f).fillMaxHeight(),
+                    )
+                }
+            }
+        } else {
+            Column(verticalArrangement = Arrangement.spacedBy(spacing)) {
+                labels.forEach { (model, label) ->
+                    BikeModelOption(
+                        model = model,
+                        label = label,
+                        labelStyle = labelStyle,
+                        selected = model == selectedModel,
+                        compact = true,
+                        horizontalInset = 12.dp,
+                        onSelect = { onSelect(model) },
+                        modifier = Modifier.fillMaxWidth(),
+                    )
+                }
             }
         }
+    }
+}
+
+@Composable
+private fun BikeModelOption(
+    model: BikeModel,
+    label: String,
+    labelStyle: TextStyle,
+    selected: Boolean,
+    compact: Boolean,
+    horizontalInset: Dp,
+    onSelect: () -> Unit,
+    modifier: Modifier = Modifier,
+) {
+    val art = bikeArtFor(Brand.KTM, model)
+    val shape = RoundedCornerShape(12.dp)
+    val optionModifier =
+        modifier
+            .clip(shape)
+            .background(art.cardColor)
+            .border(
+                width = if (selected) 2.dp else 1.dp,
+                color = if (selected) Ktm.Orange else Ktm.Border,
+                shape = shape,
+            ).selectable(
+                selected = selected,
+                onClick = onSelect,
+                role = Role.RadioButton,
+            ).padding(horizontal = horizontalInset, vertical = if (compact) 4.dp else 10.dp)
+
+    val content: @Composable () -> Unit = {
+        Image(
+            bitmap = BikeBitmaps.get(LocalContext.current, art.drawable),
+            contentDescription = null,
+            contentScale = ContentScale.Fit,
+            modifier =
+                if (compact) {
+                    Modifier.size(width = 72.dp, height = 48.dp)
+                } else {
+                    Modifier.fillMaxWidth().height(86.dp)
+                },
+        )
+        Text(
+            label,
+            color = if (selected) Ktm.Orange else Color.White,
+            style = labelStyle,
+            textAlign = if (compact) TextAlign.Start else TextAlign.Center,
+        )
+    }
+    if (compact) {
+        Row(
+            modifier = optionModifier,
+            horizontalArrangement = Arrangement.spacedBy(12.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            content = { content() },
+        )
+    } else {
+        Column(
+            modifier = optionModifier,
+            verticalArrangement = Arrangement.spacedBy(8.dp),
+            horizontalAlignment = Alignment.CenterHorizontally,
+            content = { content() },
+        )
     }
 }
 

@@ -32,7 +32,7 @@ android {
         versionCode = (System.currentTimeMillis() / 86_400_000L).toInt()
         // Public beta line, with a build stamp appended so it's easy to confirm
         // which build is actually installed on-device (Settings > Diagnostics).
-        versionName = "0.3.0-beta+" + SimpleDateFormat("MMdd-HHmm").format(Date())
+        versionName = "0.3.2-beta+" + SimpleDateFormat("MMdd-HHmm").format(Date())
 
         // Google Maps key for the Ride Analytics map (optional): add
         // MAPS_API_KEY=... to local.properties. Without it the analytics
@@ -100,7 +100,6 @@ dependencies {
     // On-device maneuver-icon classifier (ported from the KTM Gen-3 companion
     // app's approach): a small TFLite CNN recognises the nav app's turn-icon
     // bitmap and outputs the dash turn-icon code.
-    implementation(project(":intercom"))
     implementation("org.tensorflow:tensorflow-lite:2.14.0")
     testImplementation("junit:junit:4.13.2")
     implementation("androidx.core:core-ktx:1.13.1")

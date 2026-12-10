@@ -9,7 +9,6 @@ import com.navigator.app.ble.BccuConnectionService
 import com.navigator.app.ble.BccuProtocol
 import com.navigator.app.logging.AppLogger
 import com.navigator.app.settings.AppSettings
-import com.navigator.app.ui.AppForegroundState
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
@@ -42,6 +41,8 @@ class RemoteControlAccessibilityService : AccessibilityService() {
         /** True while the service is connected/enabled by the user. */
         @Volatile var isRunning: Boolean = false
             private set
+
+        fun isEnabled(context: Context): Boolean = isRunning || isEnabledInSettings(context)
 
         /**
          * Whether the rider still has our accessibility service ticked in
@@ -122,7 +123,7 @@ class RemoteControlAccessibilityService : AccessibilityService() {
         // do NOT bail when Navigator is foregrounded - Controller mode is now a
         // universal D-pad (its own Compose UI is accessibility-navigable too), and
         // it must also work over the lock screen for PIN entry.
-        if (AppSettings(this).remoteMode != AppSettings.MODE_CONTROLLER) {
+        if (AppSettings(this).remoteMode != RemoteMode.CONTROLLER) {
             hideHighlight()
             return
         }
@@ -204,7 +205,7 @@ class RemoteControlAccessibilityService : AccessibilityService() {
         node.performAction(AccessibilityNodeInfo.ACTION_ACCESSIBILITY_FOCUS)
         node.performAction(AccessibilityNodeInfo.AccessibilityAction.ACTION_SHOW_ON_SCREEN.id)
         showHighlight(node)
-        AppLogger.log("Gamepad", "select ${selectionIndex + 1}/${nodes.size} ${describe(node)}")
+        AppLogger.log("Gamepad", "select ${selectionIndex + 1}/${nodes.size}")
     }
 
     // --- Visible selection highlight (accessibility overlay) ---
@@ -267,7 +268,7 @@ class RemoteControlAccessibilityService : AccessibilityService() {
         while (target != null && !target.isClickable) target = target.parent
         val hit = target ?: nodes[selectionIndex]
         val ok = hit.performAction(AccessibilityNodeInfo.ACTION_CLICK)
-        AppLogger.log("Gamepad", "SELECT -> click ${describe(hit)} ${if (ok) "" else "(failed, tapping)"}")
+        AppLogger.log("Gamepad", "SELECT -> click ${if (ok) "succeeded" else "failed, tapping"}")
         if (!ok) {
             // ACTION_CLICK fails on launcher icons / custom views that aren't
             // reported clickable - dispatch a real tap at the node's centre so it
@@ -302,7 +303,7 @@ class RemoteControlAccessibilityService : AccessibilityService() {
         while (target != null && !target.isLongClickable) target = target.parent
         val hit = target
         val ok = hit?.performAction(AccessibilityNodeInfo.ACTION_LONG_CLICK) ?: false
-        AppLogger.log("Gamepad", "SET long -> long-click ${describe(node)} ${if (ok) "" else "(fallback tap)"}")
+        AppLogger.log("Gamepad", "SET long -> long-click ${if (ok) "succeeded" else "fallback tap"}")
         if (!ok) {
             // Held tap gesture as fallback (600ms = system long-press threshold).
             val r = android.graphics.Rect()
@@ -371,13 +372,6 @@ class RemoteControlAccessibilityService : AccessibilityService() {
         return null
     }
 
-    private fun describe(node: AccessibilityNodeInfo): String {
-        val text = node.text?.toString()?.take(24)
-        val desc = node.contentDescription?.toString()?.take(24)
-        val cls = node.className?.toString()?.substringAfterLast('.')
-        return "[$cls${if (!text.isNullOrBlank()) " '$text'" else if (!desc.isNullOrBlank()) " '$desc'" else ""}]"
-    }
-
     override fun onAccessibilityEvent(event: AccessibilityEvent?) {
         // Remove the selection box only when the screen GENUINELY changed
         // underneath it (another app came up, SET opened a new screen). The
@@ -386,7 +380,7 @@ class RemoteControlAccessibilityService : AccessibilityService() {
         // for cosmetic same-window events (Maps re-posts constantly), and the
         // old unconditional hide + index reset made the selector unusable.
         if (event?.eventType != AccessibilityEvent.TYPE_WINDOW_STATE_CHANGED || highlightView == null) return
-        if (event.packageName == packageName) return // our own highlight/mode-picker windows
+        if (event.packageName == packageName) return // our own highlight window
         if (System.currentTimeMillis() - lastPressAtMs < 1200) return // change WE caused (click/scroll)
         val activeWid = rootInActiveWindow?.windowId ?: return
         if (activeWid == lastWindowId) return // same window, just state noise

@@ -14,10 +14,10 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
-import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.systemBarsPadding
+import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.grid.GridCells
 import androidx.compose.foundation.lazy.grid.GridItemSpan
 import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
@@ -36,34 +36,37 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.clipToBounds
-import androidx.compose.ui.graphics.graphicsLayer
-import androidx.compose.ui.input.nestedscroll.nestedScroll
-import androidx.compose.ui.layout.layout
-import androidx.compose.ui.unit.lerp
-import kotlinx.coroutines.launch
-import kotlin.math.roundToInt
 import androidx.compose.ui.draw.drawBehind
 import androidx.compose.ui.draw.drawWithContent
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Path
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.input.nestedscroll.nestedScroll
+import androidx.compose.ui.layout.layout
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalLifecycleOwner
 import androidx.compose.ui.text.font.FontStyle
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.lerp
 import androidx.compose.ui.unit.sp
 import androidx.core.app.NotificationManagerCompat
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleEventObserver
 import com.navigator.app.ble.BccuConnectionService
+import com.navigator.app.controller.HomeTile
+import com.navigator.app.controller.RemoteMode
+import com.navigator.app.ui.components.BikeModel
+import com.navigator.app.ui.components.enterStagger
+import com.navigator.app.ui.components.pressFeedback
 import com.navigator.app.ui.theme.Barlow
 import com.navigator.app.ui.theme.BarlowCondensed
 import com.navigator.app.ui.theme.JetBrainsMono
 import com.navigator.app.ui.theme.Ktm
-import com.navigator.app.ui.components.pressFeedback
-import com.navigator.app.ui.components.enterStagger
 import com.navigator.app.ui.theme.NavIcons
+import kotlinx.coroutines.launch
+import kotlin.math.roundToInt
 
 private data class Tile(
     val label: String,
@@ -86,6 +89,8 @@ private data class Tile(
 @Composable
 fun GridMenuScreen(
     gridSelection: Int,
+    bikeModel: BikeModel,
+    remoteMode: RemoteMode,
     onSelectGrid: (Int) -> Unit,
     onOpenSettings: () -> Unit,
     onOpenRides: () -> Unit = {},
@@ -112,27 +117,58 @@ fun GridMenuScreen(
     val navText by com.navigator.app.notifications.NotificationRepository.currentNavText.collectAsState()
 
     val nowPlaying by com.navigator.app.audio.NowPlayingRepository.state.collectAsState()
-    val intercomCall by com.mensa.riderintercom.call.IntercomService.instance.collectAsState()
 
     // A tile lights up (filled + glow) only while something is live behind it,
     // so a glance at the grid says "you have notifications / a route / music"
     // without reading the small print. Idle tiles are plain outline boxes.
-    val tiles = listOf(
-        Tile("NOTIFICATION", if (notifCount.isEmpty()) "None" else "${notifCount.size} new",
-            NavIcons.Bell, Ktm.Orange, active = notifCount.isNotEmpty()),
-        Tile("DIRECTION", if (navText != null) "Nav active" else "No route",
-            NavIcons.Navigation, Ktm.Orange, active = navText != null),
-        Tile("MUSIC", nowPlaying?.let { np -> if (np.artist.isNotBlank()) "${np.title} — ${np.artist}" else np.title } ?: "Nothing playing",
-            NavIcons.Music, Ktm.Orange, active = nowPlaying != null),
-        // Same index as "Intercom" in ControllerStateMachine.gridItems - see there.
-        Tile("INTERCOM", if (intercomCall != null) "Call active" else "Talk to pillion",
-            NavIcons.Phone, Ktm.Orange, active = intercomCall != null),
-        Tile("RIDES", "Routes & analytics", NavIcons.Wave, Ktm.Orange, active = false),
-        Tile("REMOTE", BccuConnectionService.remoteModeLabel(context),
-            NavIcons.Gamepad, Ktm.Orange, active = false),
-        Tile("HOME", "Minimize app", NavIcons.Minimize, Ktm.Orange, active = false),
-        Tile("EXIT", "Disconnect & stop service", NavIcons.Power, Ktm.Danger, active = false),
-    )
+    val tiles =
+        HomeTile.entries.map { tile ->
+            when (tile) {
+                HomeTile.NOTIFICATION -> {
+                    Tile(
+                        "NOTIFICATION",
+                        if (notifCount.isEmpty()) "None" else "${notifCount.size} new",
+                        NavIcons.Bell,
+                        Ktm.Orange,
+                        active = notifCount.isNotEmpty(),
+                    )
+                }
+
+                HomeTile.DIRECTION -> {
+                    Tile(
+                        "DIRECTION",
+                        if (navText != null) "Nav active" else "No route",
+                        NavIcons.Navigation,
+                        Ktm.Orange,
+                        active = navText != null,
+                    )
+                }
+
+                HomeTile.MUSIC -> {
+                    val status =
+                        nowPlaying?.let { track ->
+                            if (track.artist.isNotBlank()) "${track.title} — ${track.artist}" else track.title
+                        } ?: "Nothing playing"
+                    Tile("MUSIC", status, NavIcons.Music, Ktm.Orange, active = nowPlaying != null)
+                }
+
+                HomeTile.RIDES -> {
+                    Tile("RIDES", "Routes & analytics", NavIcons.Wave, Ktm.Orange, active = false)
+                }
+
+                HomeTile.REMOTE -> {
+                    Tile("REMOTE", remoteMode.label, NavIcons.Gamepad, Ktm.Orange, active = false)
+                }
+
+                HomeTile.HOME -> {
+                    Tile("HOME", "Minimize app", NavIcons.Minimize, Ktm.Orange, active = false)
+                }
+
+                HomeTile.EXIT -> {
+                    Tile("EXIT", "Disconnect & stop service", NavIcons.Power, Ktm.Danger, active = false)
+                }
+            }
+        }
 
     // Collapsing header: scrolling the tiles up first folds the quick toggles
     // away and pulls the bike card up into their space (and slims it), and
@@ -257,7 +293,6 @@ fun GridMenuScreen(
         // rider's name comes from onboarding; without one the eyebrow just
         // states the time of day.
         val userName = remember { settings.userName }
-        val bikeModel = remember { settings.bikeModel }
         Box(Modifier.enterStagger(0)) {
             HeroBanner(
                 brandTheme.brand, greetingFor(userName),
@@ -296,9 +331,7 @@ fun GridMenuScreen(
             horizontalArrangement = Arrangement.spacedBy(11.dp),
             verticalArrangement = Arrangement.spacedBy(11.dp),
         ) {
-            // An odd count would leave a hole in the last row, so the last grid
-            // tile takes the full width instead (with Intercom in, that is Home,
-            // which then reads as a pair with Exit below it).
+            // Give the last grid tile a full row when the tile count is odd.
             items(
                 gridTiles.size,
                 key = { it },
@@ -351,13 +384,13 @@ private fun HeroBanner(
     greeting: String,
     topPadding: androidx.compose.ui.unit.Dp = 18.dp,
     height: androidx.compose.ui.unit.Dp = HERO_HEIGHT,
-    model: com.navigator.app.ui.components.BikeModel = com.navigator.app.ui.components.BikeModel.ADVENTURE,
+    model: BikeModel = BikeModel.ADVENTURE,
 ) {
     // The Duke card is the mirror image of the Adventure one: the bike faces
     // right, so it stands on the left looking at "READY TO RACE" (KTM's own
     // tagline) on the right. The fade runs from the text's side either way.
     val duke = brand == com.navigator.app.ui.theme.Brand.KTM &&
-        model == com.navigator.app.ui.components.BikeModel.DUKE
+        model == BikeModel.DUKE
     val cardBg = com.navigator.app.ui.components.bikeArtFor(brand, model).cardColor
     val white = androidx.compose.ui.graphics.Color.White
     com.navigator.app.ui.components.BikeHeroCard(

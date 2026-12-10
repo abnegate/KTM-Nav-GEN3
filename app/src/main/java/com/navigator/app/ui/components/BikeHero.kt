@@ -29,21 +29,6 @@ import com.navigator.app.ui.theme.Brand
 data class BikeArt(val drawable: Int, val cardColor: Color)
 
 /**
- * Which KTM the rider has. Only changes the artwork and home headline: the
- * dash protocol is the same Gen-3 one for both. Husqvarna riders keep their
- * brand's single artwork whatever this says.
- */
-enum class BikeModel(val id: String, val label: String) {
-    ADVENTURE("adventure", "Adventure"),
-    DUKE("duke", "Duke");
-
-    companion object {
-        /** Unknown or unset reads as Adventure: the art every rider had before this choice existed. */
-        fun fromId(id: String?): BikeModel = entries.firstOrNull { it.id == id } ?: ADVENTURE
-    }
-}
-
-/**
  * Decoded bitmaps, shared app-wide. `painterResource` decodes at every new
  * composition site - the brand picker's crossfade and each return to the home
  * screen paid a fresh WebP decode on the main thread (a dropped frame or two
@@ -63,18 +48,39 @@ object BikeBitmaps {
     fun preload(context: android.content.Context) {
         val app = context.applicationContext
         Thread({
-            listOf(R.drawable.hero_ktm, R.drawable.hero_ktm_duke, R.drawable.hero_husqvarna, R.drawable.bike_ktm, R.drawable.bike_husqvarna)
-                .forEach { runCatching { get(app, it) } }
+            listOf(
+                R.drawable.hero_ktm,
+                R.drawable.hero_ktm_duke,
+                R.drawable.hero_ktm_enduro,
+                R.drawable.hero_husqvarna,
+                R.drawable.bike_ktm,
+                R.drawable.bike_husqvarna,
+            ).forEach { runCatching { get(app, it) } }
         }, "bike-art-preload").start()
     }
 }
 
-fun bikeArtFor(brand: Brand, model: BikeModel = BikeModel.ADVENTURE): BikeArt = when (brand) {
-    Brand.HUSQVARNA -> BikeArt(R.drawable.hero_husqvarna, Color(0xFF0A162A))
-    // The Duke art has a transparent background, so it sits on the same card.
-    Brand.KTM -> if (model == BikeModel.DUKE) BikeArt(R.drawable.hero_ktm_duke, Color(0xFF060709))
-        else BikeArt(R.drawable.hero_ktm, Color(0xFF060709))
-}
+fun bikeArtFor(
+    brand: Brand,
+    model: BikeModel = BikeModel.ADVENTURE,
+): BikeArt =
+    when (brand) {
+        Brand.HUSQVARNA -> {
+            BikeArt(R.drawable.hero_husqvarna, Color(0xFF0A162A))
+        }
+
+        Brand.KTM -> {
+            BikeArt(
+                drawable =
+                    when (model) {
+                        BikeModel.DUKE -> R.drawable.hero_ktm_duke
+                        BikeModel.ADVENTURE -> R.drawable.hero_ktm
+                        BikeModel.ENDURO -> R.drawable.hero_ktm_enduro
+                    },
+                cardColor = Color(0xFF060709),
+            )
+        }
+    }
 
 /**
  * A self-contained dark card with the brand's bike centred in it. Dark in

@@ -8,6 +8,7 @@ import android.os.Handler
 import android.os.Looper
 import android.provider.MediaStore
 import android.util.Log
+import androidx.annotation.RequiresApi
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import java.io.File
@@ -188,15 +189,17 @@ object AppLogger {
     private var mediaStoreUri: android.net.Uri? = null
     private var mediaStoreUriResolved = false
 
+    @RequiresApi(Build.VERSION_CODES.Q)
     private fun writeToMediaStoreDownloads(line: String) {
         val resolver = appContext.contentResolver
         if (!mediaStoreUriResolved) {
             mediaStoreUriResolved = true
-            val values = ContentValues().apply {
-                put(MediaStore.Downloads.DISPLAY_NAME, logFile.name)
-                put(MediaStore.Downloads.MIME_TYPE, "text/plain")
-                put(MediaStore.Downloads.RELATIVE_PATH, "Download/Navigator")
-            }
+            val values =
+                ContentValues().apply {
+                    put(MediaStore.Downloads.DISPLAY_NAME, logFile.name)
+                    put(MediaStore.Downloads.MIME_TYPE, "text/plain")
+                    put(MediaStore.Downloads.RELATIVE_PATH, "Download/Navigator")
+                }
             mediaStoreUri = resolver.insert(MediaStore.Downloads.EXTERNAL_CONTENT_URI, values)
         }
         val uri = mediaStoreUri ?: return

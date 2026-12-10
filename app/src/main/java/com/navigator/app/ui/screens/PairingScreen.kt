@@ -1,12 +1,9 @@
 package com.navigator.app.ui.screens
 
 import android.annotation.SuppressLint
-import android.bluetooth.BluetoothAdapter
-import android.bluetooth.BluetoothDevice
 import android.bluetooth.BluetoothManager
 import android.bluetooth.le.ScanCallback
 import android.bluetooth.le.ScanResult
-import android.content.Intent
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.animation.core.CubicBezierEasing
@@ -40,6 +37,7 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.Icon
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateListOf
@@ -50,8 +48,6 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.graphicsLayer
-import androidx.compose.ui.graphics.Brush
-import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontStyle
 import androidx.compose.ui.text.font.FontWeight
@@ -60,6 +56,8 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.navigator.app.BuildConfig
 import com.navigator.app.ble.BccuConnectionService
+import com.navigator.app.ble.DashBonds
+import com.navigator.app.ble.DashDiscovery
 import com.navigator.app.settings.AppSettings
 import com.navigator.app.ui.NavigatorPermissions
 import com.navigator.app.ui.components.Eyebrow
@@ -69,8 +67,6 @@ import com.navigator.app.ui.theme.BarlowCondensed
 import com.navigator.app.ui.theme.JetBrainsMono
 import com.navigator.app.ui.theme.Ktm
 import com.navigator.app.ui.theme.NavIcons
-
-private data class FoundDevice(val device: BluetoothDevice, val rssi: Int)
 
 /**
  * Pairing (screen 01). Scans over BLE, lets the rider pick the bike, and
@@ -82,14 +78,14 @@ private data class FoundDevice(val device: BluetoothDevice, val rssi: Int)
 @Composable
 fun PairingScreen(settings: AppSettings, onPaired: () -> Unit, onOpenLogs: () -> Unit) {
     val context = LocalContext.current
-    val foundDevices = remember { mutableStateListOf<FoundDevice>() }
+    val foundDevices = remember { mutableStateListOf<DashDiscovery>() }
     var scanning by remember { mutableStateOf(false) }
     var connectingAddress by remember { mutableStateOf<String?>(null) }
 
     val connectionState by BccuConnectionService.connectionState.collectAsState()
 
     // Only leave this screen once the handshake genuinely completes.
-    androidx.compose.runtime.LaunchedEffect(connectionState, connectingAddress) {
+    LaunchedEffect(connectionState, connectingAddress) {
         if (connectingAddress != null &&
             connectionState == BccuConnectionService.ConnectionState.AUTHENTICATED
         ) {
@@ -110,9 +106,29 @@ fun PairingScreen(settings: AppSettings, onPaired: () -> Unit, onOpenLogs: () ->
     val scanCallback = remember {
         object : ScanCallback() {
             override fun onScanResult(callbackType: Int, result: ScanResult) {
-                val existing = foundDevices.indexOfFirst { it.device.address == result.device.address }
-                val entry = FoundDevice(result.device, result.rssi)
-                if (existing >= 0) foundDevices[existing] = entry else foundDevices.add(entry)
+                val device = result.device
+                val address = device.address
+                val advertisement = result.scanRecord
+                val deviceName =
+                    try {
+                        device.name
+                    } catch (_: SecurityException) {
+                        null
+                    }
+                val existing = foundDevices.indexOfFirst { it.address == address }
+                val discovery = foundDevices.getOrNull(existing) ?: DashDiscovery(address)
+                val entry =
+                    discovery.withAdvertisement(
+                        rssi = result.rssi,
+                        deviceName = deviceName,
+                        advertisedName = advertisement?.deviceName,
+                        services = advertisement?.serviceUuids.orEmpty().map { it.uuid },
+                    )
+                if (existing >= 0) {
+                    foundDevices[existing] = entry
+                } else {
+                    foundDevices.add(entry)
+                }
             }
         }
     }
@@ -124,18 +140,17 @@ fun PairingScreen(settings: AppSettings, onPaired: () -> Unit, onOpenLogs: () ->
             btGranted = false
             return
         }
-        val scanner = adapter?.takeIf { it.isEnabled }?.bluetoothLeScanner ?: return
+        val enabledAdapter = adapter?.takeIf { it.isEnabled } ?: return
+        val scanner = enabledAdapter.bluetoothLeScanner ?: return
         foundDevices.clear()
         // Seed the list with devices already bonded to this phone (e.g. the bike
         // paired for media/calls). A bonded dash may not actively advertise BLE
         // when it's connected via classic Bluetooth, so a scan alone can miss it —
         // listing bonds lets the rider pick their bike directly ("use my saved
-        // bike"). KTM-named ones sort to the top in the UI.
+        // bike"). Devices recognised as dashes sort to the top in the UI.
         try {
-            adapter?.bondedDevices?.forEach { dev ->
-                if (foundDevices.none { it.device.address == dev.address }) {
-                    foundDevices.add(FoundDevice(dev, 0))
-                }
+            DashBonds.discover(enabledAdapter.bondedDevices).forEach { discovery ->
+                foundDevices.add(discovery)
             }
         } catch (e: SecurityException) { /* ignore */ }
         scanning = true
@@ -153,7 +168,16 @@ fun PairingScreen(settings: AppSettings, onPaired: () -> Unit, onOpenLogs: () ->
     }
 
     // Kick off a scan once we actually have permission (and re-scan when it's granted).
-    androidx.compose.runtime.LaunchedEffect(btGranted) { if (btGranted) startScan() }
+    LaunchedEffect(btGranted) { if (btGranted) startScan() }
+
+    fun selectDevice(found: DashDiscovery) {
+        if (connectingAddress == null) {
+            settings.bondedDeviceAddress = found.address
+            settings.bondedDeviceName = found.reconnectName
+            connectingAddress = found.address
+            BccuConnectionService.start(context, found.address)
+        }
+    }
 
     val connecting = connectingAddress != null &&
         connectionState != BccuConnectionService.ConnectionState.DISCONNECTED
@@ -205,16 +229,9 @@ fun PairingScreen(settings: AppSettings, onPaired: () -> Unit, onOpenLogs: () ->
                 }
             }
         } else {
-            // Two sections, as the design splits them: the bike we already know
-            // (bonded, or advertising a brand name) above everything else, so
-            // the rider isn't hunting for it among neighbours' devices.
+            // Keep unrecognised devices selectable when the dash omits its name or service UUID.
             val bonded = settings.bondedDeviceAddress
-            val (mine, nearby) = foundDevices.partition { found ->
-                found.device.address.equals(bonded, ignoreCase = true) ||
-                    found.device.name?.contains("KTM", ignoreCase = true) == true ||
-                    found.device.name?.contains("HQV", ignoreCase = true) == true ||
-                    found.device.name?.contains("Husqvarna", ignoreCase = true) == true
-            }
+            val (mine, nearby) = foundDevices.partition { it.isLikelyDash(bonded) }
             LazyColumn(
                 modifier = Modifier.weight(1f).fillMaxWidth(),
                 verticalArrangement = Arrangement.spacedBy(10.dp),
@@ -225,23 +242,16 @@ fun PairingScreen(settings: AppSettings, onPaired: () -> Unit, onOpenLogs: () ->
                             modifier = Modifier.padding(top = 6.dp))
                     }
                 }
-                items(mine) { found ->
+                items(mine, key = { it.address }) { found ->
                     DeviceCard(
-                        name = found.device.name ?: "Unknown device",
-                        address = found.device.address,
+                        name = found.displayName ?: "Bluetooth dash",
+                        address = found.address,
                         rssi = found.rssi,
-                        bonded = found.device.address.equals(bonded, ignoreCase = true),
-                        selected = connectingAddress == found.device.address,
+                        bonded = found.address.equals(bonded, ignoreCase = true),
+                        selected = connectingAddress == found.address,
                         dimmed = false,
-                        isKtm = true,
-                        onClick = {
-                            if (connectingAddress == null) {
-                                settings.bondedDeviceAddress = found.device.address
-                                settings.bondedDeviceName = found.device.name
-                                connectingAddress = found.device.address
-                                BccuConnectionService.start(context, found.device.address)
-                            }
-                        },
+                        isDash = true,
+                        onClick = { selectDevice(found) },
                     )
                 }
                 if (nearby.isNotEmpty()) {
@@ -250,23 +260,16 @@ fun PairingScreen(settings: AppSettings, onPaired: () -> Unit, onOpenLogs: () ->
                             modifier = Modifier.padding(top = 14.dp))
                     }
                 }
-                items(nearby) { found ->
+                items(nearby, key = { it.address }) { found ->
                     DeviceCard(
-                        name = found.device.name ?: "Unknown device",
-                        address = found.device.address,
+                        name = found.displayName ?: "Unknown device",
+                        address = found.address,
                         rssi = found.rssi,
                         bonded = false,
-                        selected = connectingAddress == found.device.address,
-                        dimmed = found.device.name == null && connectingAddress != found.device.address,
-                        isKtm = false,
-                        onClick = {
-                            if (connectingAddress == null) {
-                                settings.bondedDeviceAddress = found.device.address
-                                settings.bondedDeviceName = found.device.name
-                                connectingAddress = found.device.address
-                                BccuConnectionService.start(context, found.device.address)
-                            }
-                        },
+                        selected = connectingAddress == found.address,
+                        dimmed = found.displayName == null && connectingAddress != found.address,
+                        isDash = false,
+                        onClick = { selectDevice(found) },
                     )
                 }
                 if (foundDevices.isEmpty() && scanning) {
@@ -388,10 +391,10 @@ private fun DeviceCard(
     bonded: Boolean,
     selected: Boolean,
     dimmed: Boolean,
-    isKtm: Boolean,
+    isDash: Boolean,
     onClick: () -> Unit,
 ) {
-    val highlighted = selected || isKtm
+    val highlighted = selected || isDash
     Box(
         modifier = Modifier
             .fillMaxWidth()

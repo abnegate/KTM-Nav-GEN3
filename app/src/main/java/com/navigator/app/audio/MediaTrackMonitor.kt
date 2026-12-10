@@ -110,7 +110,7 @@ class MediaTrackMonitor(
         if (key == lastTrackKey) return
         lastTrackKey = key
         val display = if (artist.isNotBlank()) "$title by $artist" else title
-        AppLogger.log("Music", "Track changed -> \"$display\"")
+        AppLogger.log("Music", "Track changed")
         onTrackChanged(display)
     }
 

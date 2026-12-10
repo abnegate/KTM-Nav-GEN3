@@ -4,13 +4,7 @@ import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 
 /**
- * Dev-mode audit trail: every notification the listener saw this session and
- * what was decided about it (mirrored to the dash, treated as nav guidance,
- * or skipped - and why). In-memory only, capped, and recorded ONLY while
- * developer mode is on: the listener runs for every notification on the
- * phone, and message text has no business being retained during normal use.
- *
- * Read from the Developer screen's "Notification audit" card.
+ * In-memory routing metadata for the Developer screen's notification audit.
  */
 object NotificationAudit {
 
@@ -21,19 +15,33 @@ object NotificationAudit {
         MIRRORED,
         /** Kept for the in-app feed only (mirroring toggled off). */
         CAPTURED,
-        /** Seen and deliberately not used - [Event.reason] says why. */
+
+        /** The listener skipped this notification. */
         SKIPPED,
+    }
+
+    enum class Decision(
+        val verdict: Verdict,
+        val description: String,
+    ) {
+        EMPTY(Verdict.SKIPPED, "Empty title and text"),
+        GUIDANCE(Verdict.NAV, "Turn-by-turn guidance routed to dash center view"),
+        APP_EXCLUDED(Verdict.SKIPPED, "App outside the mirrored-apps list"),
+        GROUP_SUMMARY(Verdict.SKIPPED, "Group-summary notification"),
+        GROUP_CONVERSATION(Verdict.SKIPPED, "Group conversation"),
+        WHATSAPP_GROUP(Verdict.SKIPPED, "WhatsApp group conversation"),
+        DASH_BANNER(Verdict.MIRRORED, "Routed to dash banner"),
+        IN_APP_FEED(Verdict.CAPTURED, "Mirroring is off. Shown in the notification feed"),
+        DEVELOPER_TEST(Verdict.MIRRORED, "Injected from Developer settings"),
     }
 
     data class Event(
         val timeMs: Long,
         val packageName: String,
-        val title: String,
-        val text: String,
-        val category: String?,
-        val verdict: Verdict,
-        val reason: String,
-    )
+        val decision: Decision,
+    ) {
+        val verdict: Verdict get() = decision.verdict
+    }
 
     private const val MAX_EVENTS = 200
 

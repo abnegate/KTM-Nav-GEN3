@@ -20,6 +20,8 @@ import androidx.core.app.NotificationCompat
 import androidx.lifecycle.LifecycleService
 import androidx.lifecycle.lifecycleScope
 import com.navigator.app.R
+import com.navigator.app.controller.RemoteMode
+import com.navigator.app.controller.RemoteModePicker
 import com.navigator.app.logging.AppLogger
 import com.navigator.app.settings.AppSettings
 import com.navigator.app.ui.AppForegroundState
@@ -101,14 +103,6 @@ class BccuConnectionService : LifecycleService() {
         private const val LONG_PRESS_MS = 400L
         /** After a short release, wait this long for a second click before deciding it was a SINGLE. */
         private const val DOUBLE_CLICK_WINDOW_MS = 350L
-        /**
-         * Last-resort cap on a push-to-talk hold from the handlebar. The intercom's
-         * own 30 s floor watchdog deliberately exempts push-to-talk, so a stuck
-         * button would otherwise keep the rider's mic open and the pillion's
-         * channel jammed for the rest of the call. Nobody holds a bike button for a
-         * full minute to speak.
-         */
-        private const val BIKE_PTT_MAX_HOLD_MS = 60_000L
         /** How often the reconnect watchdog checks that we're linked (or retries). */
         private const val RECONNECT_WATCHDOG_MS = 20_000L
         /** A foreground (direct) connect attempt stuck this long is recycled and retried. */
@@ -128,8 +122,18 @@ class BccuConnectionService : LifecycleService() {
         private val _connectionState = MutableStateFlow(ConnectionState.DISCONNECTED)
         val connectionState: StateFlow<ConnectionState> = _connectionState
 
-        private val _buttonEvents = MutableSharedFlow<BccuProtocol.HandlebarButton>(extraBufferCapacity = 8)
-        val buttonEvents: SharedFlow<BccuProtocol.HandlebarButton> = _buttonEvents
+        private val remotePicker = RemoteModePicker()
+        internal val remotePickerSession: StateFlow<RemoteModePicker.Session?> = remotePicker.session
+
+        fun showRemoteModePicker() {
+            if (AppForegroundState.isForeground) remotePicker.show()
+        }
+
+        internal fun dismissRemoteModePicker(session: RemoteModePicker.Session): Boolean = remotePicker.dismiss(session)
+
+        fun dismissRemoteModePicker() {
+            remotePickerSession.value?.let(remotePicker::dismiss)
+        }
 
         /** Recognised handlebar gestures (single/double/long). The accessibility
          * gamepad consumes these in Controller mode. */
@@ -197,8 +201,8 @@ class BccuConnectionService : LifecycleService() {
          * the service.
          *
          * Starting a foreground service from the background is restricted on
-         * Android 12+; we qualify via the battery-optimization exemption and
-         * SYSTEM_ALERT_WINDOW, but a refusal must never take down the caller
+         * Android 12+. A battery-optimization exemption can allow it, but a
+         * refusal must never take down the caller
          * (the notification listener especially), so it's caught and logged.
          * Throttled so a burst of nav notifications can't retry-storm.
          */
@@ -310,23 +314,6 @@ class BccuConnectionService : LifecycleService() {
         /** Broadcast the Activity listens for, so the UI closes with the service. */
         const val ACTION_IDLE_SHUTDOWN = "com.navigator.app.IDLE_SHUTDOWN"
 
-        /**
-         * Open the remote's mode picker from the UI (the home grid's Remote
-         * tile), the same overlay a long-press of UP raises on the bars.
-         */
-        fun showModeOverlayIfRunning() {
-            runningInstance?.showModeOverlay()
-        }
-
-        /** Which mode the handlebar buttons are in right now, for the Remote tile's sub-status. */
-        fun remoteModeLabel(context: Context): String =
-            when (AppSettings(context).remoteMode) {
-                AppSettings.MODE_CONTROLLER -> "Controller"
-                AppSettings.MODE_MUSIC -> "Music"
-                AppSettings.MODE_INTERCOM -> "Intercom"
-                else -> "Bike (off)"
-            }
-
         /** Low-priority live status (overspeed readout): yields to any message currently on the banner. */
         fun sendSpeedBannerIfRunning(text: String) {
             runningInstance?.sendSpeedBanner(text)
@@ -402,10 +389,15 @@ class BccuConnectionService : LifecycleService() {
     private var tempSecret: ByteArray? = null
     private var sessionKeys: List<ByteArray>? = null
     private var activeSessionKey: ByteArray? = null
+
+    private data class Press(
+        val timestamp: Long,
+        val owner: RemoteModePicker.Session?,
+    )
+
     private var lastRcmMask: Int = 0
-    /** Calibration timing: when the RCM mask last changed, and when each button was last pressed. */
     private var lastRcmChangeMs: Long = 0
-    private val rcmPressAtMs = java.util.EnumMap<BccuProtocol.HandlebarButton, Long>(BccuProtocol.HandlebarButton::class.java)
+    private val rcmPresses = java.util.EnumMap<BccuProtocol.HandlebarButton, Press>(BccuProtocol.HandlebarButton::class.java)
     private var clearJob: Job? = null
     private var marqueeJob: Job? = null
     /**
@@ -433,7 +425,6 @@ class BccuConnectionService : LifecycleService() {
     @Volatile private var scanning: Boolean = false
     @Volatile private var scanTargetAddress: String? = null
     private val mainHandler = android.os.Handler(android.os.Looper.getMainLooper())
-    private var modeOverlay: com.navigator.app.controller.RemoteModeOverlay? = null
 
     private var prpcAvailable = false
     private var telemetrySchema: List<Datapoint>? = null
@@ -497,28 +488,7 @@ class BccuConnectionService : LifecycleService() {
             connectionState.collect { routeRecorder?.reevaluate() }
         }
         startNoVehicleWatchdog()
-        // A hold that loses the dash link never sees its release edge. Watch the
-        // state itself rather than the four places that set DISCONNECTED, so a
-        // fifth one added later is covered too.
-        lifecycleScope.launch {
-            _connectionState.collect { state ->
-                if (state != ConnectionState.AUTHENTICATED) {
-                    pttConsumedPress = false
-                    releaseBikePtt("dash link ${state.name.lowercase()}")
-                }
-            }
-        }
         startAccessibilityWatchdog()
-        // Debug-only: `adb shell am broadcast -a com.navigator.app.DEBUG_MODE_OVERLAY`
-        // shows the handlebar mode picker without a bike, to verify it renders.
-        if (com.navigator.app.BuildConfig.DEBUG) {
-            val r = object : android.content.BroadcastReceiver() {
-                override fun onReceive(c: Context?, i: Intent?) { showModeOverlay() }
-            }
-            val f = android.content.IntentFilter("com.navigator.app.DEBUG_MODE_OVERLAY")
-            if (Build.VERSION.SDK_INT >= 33) registerReceiver(r, f, Context.RECEIVER_EXPORTED)
-            else @Suppress("UnspecifiedRegisterReceiverFlag") registerReceiver(r, f)
-        }
     }
 
     private var adapterStateReceiver: android.content.BroadcastReceiver? = null
@@ -794,7 +764,6 @@ class BccuConnectionService : LifecycleService() {
 
     override fun onDestroy() {
         AppLogger.log("BLE", "Service destroyed")
-        releaseBikePtt("service destroyed")
         adapterStateReceiver?.let { runCatching { unregisterReceiver(it) } }
         adapterStateReceiver = null
         speedMonitor?.stop(); speedMonitor = null
@@ -803,7 +772,6 @@ class BccuConnectionService : LifecycleService() {
         mediaTrackMonitor?.stop(); mediaTrackMonitor = null
         stopBleScan()
         settleJob?.cancel(); settleJob = null
-        mainHandler.post { modeOverlay?.hide(); modeOverlay = null }
         reconnectWatchdogJob?.cancel(); reconnectWatchdogJob = null
         gatt?.disconnect()
         gatt?.close()
@@ -1376,6 +1344,7 @@ class BccuConnectionService : LifecycleService() {
         // log alone, press DURATION (press->release gap), whether the dash repeats
         // while a button is held, and the interval between rapid multi-clicks.
         val now = android.os.SystemClock.elapsedRealtime()
+        val pickerAtEdge = if (AppForegroundState.isForeground) remotePickerSession.value else null
         val dtMask = if (lastRcmMask != mask) now - lastRcmChangeMs else 0
         // Only when the mask actually CHANGED. The dash streams RCM
         // indications continuously (~7-10 Hz) whether or not a button moved,
@@ -1394,37 +1363,13 @@ class BccuConnectionService : LifecycleService() {
             val wasPressed = (lastRcmMask shr button.bitIndex) and 1 == 1
             val isPressed = (mask shr button.bitIndex) and 1 == 1
             if (!wasPressed && isPressed) {
-                rcmPressAtMs[button] = now
+                rcmPresses[button] = Press(now, pickerAtEdge)
                 AppLogger.log("RCMcal", "PRESS   ${button.name}")
-                // While the mode picker is up it's driven directly on PRESS (snappy
-                // menu feel); mark the button so its RELEASE isn't also recognised
-                // as a gesture.
-                if (modeOverlay?.isShowing == true) {
-                    overlayConsumed.add(button)
-                    mainHandler.post { driveOverlay(button) }
-                } else if (button == BccuProtocol.HandlebarButton.SET &&
-                    AppSettings(this).remoteMode == AppSettings.MODE_INTERCOM
-                ) {
-                    // Push-to-talk acts on the raw PRESS edge, not a recognised
-                    // gesture: gestures only fire on RELEASE, which for "hold to
-                    // talk" is exactly backwards. Same consume-the-pair shape as
-                    // the picker above, so the release can't become a gesture.
-                    pttConsumedPress = true
-                    mainHandler.post { bikePushToTalk(down = true) }
-                }
             } else if (wasPressed && !isPressed) {
-                val heldMs = rcmPressAtMs[button]?.let { now - it } ?: 0L
+                val press = rcmPresses.remove(button)
+                val heldMs = press?.let { now - it.timestamp } ?: 0L
                 AppLogger.log("RCMcal", "RELEASE ${button.name} held=${heldMs}ms")
-                if (overlayConsumed.remove(button)) {
-                    // this press was driving the overlay - don't emit a gesture
-                } else if (button == BccuProtocol.HandlebarButton.SET && pttConsumedPress) {
-                    // Keyed on the press having been push-to-talk, not on the
-                    // current mode: a mode change mid-hold must still release.
-                    pttConsumedPress = false
-                    mainHandler.post { bikePushToTalk(down = false) }
-                } else {
-                    // All gestures register on RELEASE (rider's spec). Recognise
-                    // single/double/long on the main thread.
+                if (!remotePicker.routeRelease(button, press?.owner, pickerAtEdge)) {
                     mainHandler.post { recognizeRelease(button, heldMs) }
                 }
             }
@@ -1433,14 +1378,9 @@ class BccuConnectionService : LifecycleService() {
         lastRcmMask = mask
     }
 
-    // --- Gesture recognition (single / double / long, all decided on release) ---
-
     /** Runnables for a short press awaiting a possible second click, per button. */
     private val pendingSingle =
         java.util.EnumMap<BccuProtocol.HandlebarButton, Runnable>(BccuProtocol.HandlebarButton::class.java)
-    /** Buttons whose current press is being consumed by the mode-picker overlay. */
-    private val overlayConsumed =
-        java.util.EnumSet.noneOf(BccuProtocol.HandlebarButton::class.java)
 
     /** Only buttons that actually have a double-click action wait for the double
      * window; everything else fires immediately on release so the D-pad stays snappy. */
@@ -1448,14 +1388,17 @@ class BccuConnectionService : LifecycleService() {
         when (AppSettings(this).remoteMode) {
             // SET now has single (right), double (select) AND long (long-click),
             // so it must wait the double window. BACK has single (left) + double (back).
-            AppSettings.MODE_CONTROLLER ->
+            RemoteMode.CONTROLLER -> {
                 button == BccuProtocol.HandlebarButton.BACK || button == BccuProtocol.HandlebarButton.SET
-            AppSettings.MODE_MUSIC ->
+            }
+
+            RemoteMode.MUSIC -> {
                 button == BccuProtocol.HandlebarButton.UP || button == BccuProtocol.HandlebarButton.DOWN
-            // SET never reaches here (push-to-talk consumes it on the raw edges),
-            // and UP/DOWN are volume - only BACK has single + double.
-            AppSettings.MODE_INTERCOM -> button == BccuProtocol.HandlebarButton.BACK
-            else -> false
+            }
+
+            RemoteMode.OFF -> {
+                false
+            }
         }
 
     /** Main-thread. Classify a release into SINGLE / DOUBLE / LONG and emit it. */
@@ -1486,62 +1429,43 @@ class BccuConnectionService : LifecycleService() {
         onHandlebarGesture(com.navigator.app.controller.RemoteGesture(button, kind))
     }
 
-    /** Drive the mode-picker overlay from a raw button press (main thread). */
-    private fun driveOverlay(button: BccuProtocol.HandlebarButton) {
-        val ov = modeOverlay ?: return
-        when (button) {
-            BccuProtocol.HandlebarButton.UP -> ov.moveSelection(-1)
-            BccuProtocol.HandlebarButton.DOWN -> ov.moveSelection(+1)
-            BccuProtocol.HandlebarButton.SET -> ov.confirm()
-            BccuProtocol.HandlebarButton.BACK -> ov.hide()
-        }
-    }
-
-    /**
-     * Central routing for a recognised handlebar gesture (already classified
-     * single/double/long, on the main thread).
-     *
-     * Global, works even when the remote is OFF: long-press UP opens the mode
-     * picker (Bike-off / Controller / Music) from any screen.
-     *
-     * Otherwise the mode decides:
-     *  - OFF        : ignore everything else - the buttons belong to the bike.
-     *  - long-press DOWN (either live mode): open Google Maps.
-     *  - CONTROLLER : forward to the accessibility gamepad (D-pad + select).
-     *  - MUSIC      : volume / track transport here in the service.
-     */
+    /** Route a classified gesture when the app's mode picker is closed. */
     private fun onHandlebarGesture(g: com.navigator.app.controller.RemoteGesture) {
         val up = BccuProtocol.HandlebarButton.UP
         val down = BccuProtocol.HandlebarButton.DOWN
         val long = com.navigator.app.controller.GestureKind.LONG
 
+        if (remotePickerSession.value != null) return
         if (g.button == up && g.kind == long) {
-            AppLogger.log("RCM", "Long-press UP -> open mode picker")
-            showModeOverlay()
+            if (requireVisibleForLaunch()) {
+                pendingSingle.values.forEach(mainHandler::removeCallbacks)
+                pendingSingle.clear()
+                showRemoteModePicker()
+            }
             return
         }
 
         val mode = AppSettings(this).remoteMode
-        if (mode == AppSettings.MODE_OFF) {
-            AppLogger.log("RCM", "Remote OFF - $g ignored (bike keeps its buttons)")
-            return
-        }
-
-        if (g.button == down && g.kind == long) {
-            AppLogger.log("RCM", "Long-press DOWN -> open Google Maps")
+        if (mode != RemoteMode.OFF && g.button == down && g.kind == long) {
             openGoogleMaps()
             return
         }
 
         when (mode) {
-            AppSettings.MODE_MUSIC -> handleMusicGesture(g)
-            AppSettings.MODE_INTERCOM -> handleIntercomGesture(g)
-            AppSettings.MODE_CONTROLLER -> {
+            RemoteMode.MUSIC -> {
+                handleMusicGesture(g)
+            }
+
+            RemoteMode.CONTROLLER -> {
                 if (com.navigator.app.controller.RemoteControlAccessibilityService.isRunning) {
                     _gestureEvents.tryEmit(g)
                 } else {
                     AppLogger.log("Gamepad", "Controller gesture $g but accessibility service is OFF - enable it in Settings")
                 }
+            }
+
+            RemoteMode.OFF -> {
+                Unit
             }
         }
     }
@@ -1560,84 +1484,6 @@ class BccuConnectionService : LifecycleService() {
         }
     }
 
-    // --- Intercom mode: talk to the pillion from the handlebar ---
-
-    /**
-     * Set by a push-to-talk PRESS so its matching RELEASE is routed back here.
-     * Volatile: written on the BLE callback thread in handleRcm, cleared on the
-     * main thread when the link drops.
-     */
-    @Volatile private var pttConsumedPress = false
-    /** True between a successful push-to-talk press and its release. */
-    private var bikePttHeld = false
-    private val bikePttCap = Runnable { releaseBikePtt("held over ${BIKE_PTT_MAX_HOLD_MS / 1000} s - treated as stuck") }
-
-    /**
-     * UP/DOWN single = volume (the intercom plays on the media stream, so this is
-     * the pillion's voice and the music together); BACK single = step noise
-     * suppression; BACK double = end the call. SET is push-to-talk and is
-     * handled on the raw edges in [handleRcm], never here.
-     */
-    private fun handleIntercomGesture(g: com.navigator.app.controller.RemoteGesture) {
-        val b = g.button; val k = g.kind
-        val single = com.navigator.app.controller.GestureKind.SINGLE
-        val double = com.navigator.app.controller.GestureKind.DOUBLE
-        when {
-            b == BccuProtocol.HandlebarButton.UP && k == single -> adjustMusicVolume(raise = true)
-            b == BccuProtocol.HandlebarButton.DOWN && k == single -> adjustMusicVolume(raise = false)
-            b == BccuProtocol.HandlebarButton.BACK && k == single -> {
-                val level = com.mensa.riderintercom.IntercomRemote.cycleNoiseSuppression()
-                if (level == null) noIntercomCall("BACK") else {
-                    AppLogger.log("Intercom", "Noise suppression -> $level")
-                    sendNotification("Noise: $level", BccuProtocol.NotificationIcon.NOTIFICATION_WAYPOINT)
-                }
-            }
-            b == BccuProtocol.HandlebarButton.BACK && k == double -> {
-                releaseBikePtt("ending the call")
-                if (com.mensa.riderintercom.IntercomRemote.endCall(this)) {
-                    AppLogger.log("Intercom", "Call ended from the handlebar")
-                    sendNotification("Intercom ended", BccuProtocol.NotificationIcon.NOTIFICATION_WAYPOINT)
-                } else noIntercomCall("BACK double")
-            }
-        }
-    }
-
-    /**
-     * Hold-to-talk from the handlebar (main thread). A press with no call
-     * running says so on the dash instead of silently doing nothing - the rider
-     * can't see the phone, and "nothing happened" is indistinguishable from
-     * "the button didn't register".
-     */
-    private fun bikePushToTalk(down: Boolean) {
-        if (!down) { releaseBikePtt("SET released"); return }
-        if (!com.mensa.riderintercom.IntercomRemote.setPushToTalk(true)) {
-            noIntercomCall("SET")
-            return
-        }
-        bikePttHeld = true
-        mainHandler.removeCallbacks(bikePttCap)
-        mainHandler.postDelayed(bikePttCap, BIKE_PTT_MAX_HOLD_MS)
-        AppLogger.log("Intercom", "Push-to-talk ON (handlebar SET)")
-    }
-
-    /**
-     * Close the mic. Idempotent, and called from every way a hold can end: the
-     * release edge, the dash link dropping (no release edge will ever arrive),
-     * the service going away, ending the call, and the stuck-button cap.
-     */
-    private fun releaseBikePtt(reason: String) {
-        if (!bikePttHeld) return
-        bikePttHeld = false
-        mainHandler.removeCallbacks(bikePttCap)
-        com.mensa.riderintercom.IntercomRemote.setPushToTalk(false)
-        AppLogger.log("Intercom", "Push-to-talk OFF ($reason)")
-    }
-
-    private fun noIntercomCall(button: String) {
-        AppLogger.log("Intercom", "$button pressed in Intercom mode but no call is running")
-        sendNotification("No intercom call", BccuProtocol.NotificationIcon.NOTIFICATION_WAYPOINT)
-    }
-
     private fun adjustMusicVolume(raise: Boolean) {
         val am = getSystemService(Context.AUDIO_SERVICE) as android.media.AudioManager
         val dir = if (raise) android.media.AudioManager.ADJUST_RAISE else android.media.AudioManager.ADJUST_LOWER
@@ -1645,11 +1491,20 @@ class BccuConnectionService : LifecycleService() {
         AppLogger.log("Music", "volume ${if (raise) "up" else "down"}")
     }
 
+    private fun requireVisibleForLaunch(): Boolean {
+        if (AppForegroundState.isForeground) return true
+        sendNotification("Open app first", BccuProtocol.NotificationIcon.NOTIFICATION_WAYPOINT)
+        return false
+    }
+
     private fun openGoogleMaps() {
-        val i = packageManager.getLaunchIntentForPackage("com.google.android.apps.maps")
-            ?: Intent(Intent.ACTION_VIEW, android.net.Uri.parse("geo:0,0")).setPackage("com.google.android.apps.maps")
-        i.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
-        runCatching { startActivity(i) }.onFailure { AppLogger.log("RCM", "!! open Maps failed: $it") }
+        if (!requireVisibleForLaunch()) return
+        val intent =
+            packageManager.getLaunchIntentForPackage("com.google.android.apps.maps")
+                ?: Intent(Intent.ACTION_VIEW, android.net.Uri.parse("geo:0,0")).setPackage("com.google.android.apps.maps")
+        intent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+        runCatching { startActivity(intent) }
+            .onFailure { sendNotification("Maps unavailable", BccuProtocol.NotificationIcon.NOTIFICATION_WAYPOINT) }
     }
 
     /**
@@ -1683,7 +1538,7 @@ class BccuConnectionService : LifecycleService() {
                 delay(ACCESSIBILITY_CHECK_MS)
                 try {
                     val s = AppSettings(this@BccuConnectionService)
-                    val wanted = s.gamepadEnabled || s.remoteMode == AppSettings.MODE_CONTROLLER
+                    val wanted = s.remoteMode == RemoteMode.CONTROLLER
                     if (!wanted || _connectionState.value != ConnectionState.AUTHENTICATED) {
                         if (warned) { clearAccessibilityAlert(); warned = false }
                         missingTicks = 0
@@ -1804,48 +1659,6 @@ class BccuConnectionService : LifecycleService() {
         }
     }
 
-    private fun showModeOverlay() {
-        mainHandler.post {
-            if (modeOverlay == null) modeOverlay = com.navigator.app.controller.RemoteModeOverlay(this) { mode ->
-                applyRemoteMode(mode)
-            }
-            val ov = modeOverlay ?: return@post
-            if (!ov.canShow()) {
-                AppLogger.log("RCM", "Mode overlay: no draw-over-apps permission - opening settings")
-                runCatching {
-                    startActivity(
-                        Intent(android.provider.Settings.ACTION_MANAGE_OVERLAY_PERMISSION,
-                            android.net.Uri.parse("package:$packageName"))
-                            .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
-                    )
-                }
-                return@post
-            }
-            AppLogger.log("RCM", "Opening handlebar mode overlay")
-            ov.show(AppSettings(this).remoteMode)
-        }
-    }
-
-    private fun applyRemoteMode(mode: String) {
-        val s = AppSettings(this)
-        s.remoteMode = mode
-        AppLogger.log("RCM", "Remote mode set to $mode")
-        // Controller mode needs the accessibility service to drive other apps /
-        // the D-pad; if the rider hasn't enabled it yet, send them to the settings
-        // screen to turn it on. Music and Off need no special permission.
-        if (mode == AppSettings.MODE_CONTROLLER) {
-            s.gamepadEnabled = true
-            if (!com.navigator.app.controller.RemoteControlAccessibilityService.isRunning) {
-                runCatching {
-                    startActivity(Intent(android.provider.Settings.ACTION_ACCESSIBILITY_SETTINGS)
-                        .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
-                }
-            }
-        } else {
-            s.gamepadEnabled = false
-        }
-    }
-
     private fun replyControl(command: Int) {
         val iv = tempIv ?: return
         val secret = tempSecret ?: return
@@ -1905,7 +1718,7 @@ class BccuConnectionService : LifecycleService() {
                 return decoded
             }
         }
-        AppLogger.log("Nav", "!! Unrecognised 070b frame: ${BccuCrypto.hex(value)}")
+        AppLogger.log("Nav", "!! Unrecognised 070b frame (${value.size} bytes)")
         return null
     }
 
@@ -1922,7 +1735,7 @@ class BccuConnectionService : LifecycleService() {
             (request.argument?.let { " arg=$it" } ?: ""))
         when (request.type) {
             BccuProtocol.NavRequestType.GET_FAVORITES -> sendFavorites()
-            BccuProtocol.NavRequestType.START_NAVIGATION -> startDashNavigation(request.argument ?: 0)
+            BccuProtocol.NavRequestType.START_NAVIGATION -> postDashNavigation(request.argument ?: 0)
             // Answer rather than ignore: the official app always replies, and a
             // dash waiting on a list it never gets sits on a spinner.
             BccuProtocol.NavRequestType.GET_LAST_DESTINATIONS ->
@@ -1944,7 +1757,7 @@ class BccuConnectionService : LifecycleService() {
             return
         }
         favorites.forEachIndexed { index, favorite ->
-            AppLogger.log("Nav", "Favourite $index = \"${favorite.title}\" (${favorite.label})")
+            AppLogger.log("Nav", "Sending favourite entry $index")
             val payload = BccuProtocol.buildWaypointItemPayload(
                 responseCode = BccuProtocol.NavResponseCode.OK,
                 responsePhrase = "OK",
@@ -1966,43 +1779,32 @@ class BccuConnectionService : LifecycleService() {
         writeCharacteristic(uuid, BccuCrypto.encryptData(payload, key, iv))
     }
 
-    /**
-     * The rider picked an entry on the cluster and pressed SET. We have no
-     * router of our own - Google Maps is the router, and its guidance comes
-     * back to the dash through the notification listener that already drives
-     * every other route. So "start navigation" means: launch Maps at this
-     * destination in two-wheeler mode.
-     *
-     * Starting an activity from a background service needs SYSTEM_ALERT_WINDOW
-     * (declared in the manifest, and already required by the gamepad overlay).
-     * Without that grant Android silently drops the launch, so the failure is
-     * reported on the dash banner rather than vanishing.
-     */
+    private fun postDashNavigation(waypointId: Int) {
+        mainHandler.post { startDashNavigation(waypointId) }
+    }
+
+    /** Start Google Maps for a dash favorite while Navigator is visible. */
     private fun startDashNavigation(waypointId: Int) {
-        val favorites = dashFavorites()
-        val favorite = favorites.getOrNull(waypointId)
+        if (!requireVisibleForLaunch()) return
+
+        val favorite = dashFavorites().getOrNull(waypointId)
         if (favorite == null) {
-            AppLogger.log("Nav", "!! Dash asked for waypoint $waypointId, only ${favorites.size} exist")
             sendNotification("No such place", BccuProtocol.NotificationIcon.NOTIFICATION_WAYPOINT)
             return
         }
-        AppLogger.log("Nav", "Dash started navigation to \"${favorite.title}\" (${favorite.target})")
-        sendNotification("Routing ${favorite.title}", BccuProtocol.NotificationIcon.NOTIFICATION_WAYPOINT)
-        // mode=l is Maps' two-wheeler routing - same as the Waypoint "GO" button.
-        val uri = android.net.Uri.parse("google.navigation:q=${android.net.Uri.encode(favorite.target)}&mode=l")
-        val maps = Intent(Intent.ACTION_VIEW, uri)
-            .setPackage("com.google.android.apps.maps")
-            .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
-        val launched = runCatching { startActivity(maps); true }.getOrElse {
+
+        // mode=l is Maps' two-wheeler routing, as on the Waypoint screen.
+        val destination = android.net.Uri.encode(favorite.target)
+        val uri = android.net.Uri.parse("google.navigation:q=$destination&mode=l")
+        val intent = Intent(Intent.ACTION_VIEW, uri).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+        val launched =
             runCatching {
-                startActivity(Intent(Intent.ACTION_VIEW, uri).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
-                true
-            }.getOrDefault(false)
-        }
-        if (!launched) {
-            AppLogger.log("Nav", "!! Could not launch navigation - no maps app, or background start blocked")
-            sendNotification("Open app first", BccuProtocol.NotificationIcon.NOTIFICATION_WAYPOINT)
-        }
+                startActivity(Intent(intent).setPackage("com.google.android.apps.maps"))
+            }.recoverCatching {
+                startActivity(intent)
+            }.isSuccess
+        val status = if (launched) "Routing ${favorite.title}" else "Maps unavailable"
+        sendNotification(status, BccuProtocol.NotificationIcon.NOTIFICATION_WAYPOINT)
     }
 
     fun sendTurnIcon(icon: BccuProtocol.TurnIcon, visibility: BccuProtocol.Visibility = BccuProtocol.Visibility.FULL) {
@@ -2052,7 +1854,7 @@ class BccuConnectionService : LifecycleService() {
         val key = activeSessionKey
         val iv = tempIv
         if (key == null || iv == null) {
-            AppLogger.log("Dash", "!! Cannot send NOTIFICATION \"$rawText\" - not authenticated yet (state=${_connectionState.value})")
+            AppLogger.log("Dash", "!! Cannot send NOTIFICATION - not authenticated yet (state=${_connectionState.value})")
             return
         }
         // The dash renders a plain ASCII font: strip emoji and any non-ASCII
@@ -2066,10 +1868,10 @@ class BccuConnectionService : LifecycleService() {
 
         val marquee = AppSettings(this).marqueeEnabled && text.length > NOTIFICATION_BANNER_CHARS
         if (marquee) {
-            AppLogger.log("Dash", "Sending NOTIFICATION (marquee) icon=${icon.name} text=\"$text\"")
+            AppLogger.log("Dash", "Sending NOTIFICATION (marquee) icon=${icon.name}")
             marqueeJob = lifecycleScope.launch { runMarquee(text, icon) }
         } else {
-            AppLogger.log("Dash", "Sending NOTIFICATION icon=${icon.name} text=\"$text\"")
+            AppLogger.log("Dash", "Sending NOTIFICATION icon=${icon.name}")
             writeNotificationFrame(text, icon, BccuProtocol.Visibility.FULL)
             clearJob = lifecycleScope.launch {
                 delay(NOTIFICATION_CLEAR_DELAY_MS)
@@ -2123,7 +1925,7 @@ class BccuConnectionService : LifecycleService() {
         marqueeJob?.cancel()
         lastNotificationIcon = BccuProtocol.NotificationIcon.NOTIFICATION_WAYPOINT
         bannerOwnedByMessage = true
-        AppLogger.log("Dash", "Sending TRACK banner (scroll once): \"$text\"")
+        AppLogger.log("Dash", "Sending TRACK banner (scroll once)")
         if (text.length > NOTIFICATION_BANNER_CHARS) {
             marqueeJob = lifecycleScope.launch {
                 runMarquee(text, BccuProtocol.NotificationIcon.NOTIFICATION_WAYPOINT, cycles = 1)
@@ -2205,7 +2007,7 @@ class BccuConnectionService : LifecycleService() {
         val iv = tempIv ?: return
         val name = AppSettings(this).userName?.trim()
         val text = if (!name.isNullOrBlank()) "Hi $name!" else "Welcome!"
-        AppLogger.log("Dash", "Sending connect greeting: \"$text\"")
+        AppLogger.log("Dash", "Sending connect greeting")
         val full = BccuProtocol.Visibility.FULL
         writeCharacteristic(BccuProtocol.TURN_ICON,
             BccuCrypto.encryptData(BccuProtocol.buildTurnIconPayload(BccuProtocol.TurnIcon.START, full), key, iv), coalesce = true)
@@ -2286,7 +2088,7 @@ class BccuConnectionService : LifecycleService() {
             val running = slotScrolls[uuid]
             if (running != null && running.first == text && running.second.isActive) return
             running?.second?.cancel()
-            AppLogger.log("Dash", "Slot marquee (${maxLen}ch): \"$text\"")
+            AppLogger.log("Dash", "Slot marquee started for $uuid")
             val job = lifecycleScope.launch {
                 val loop = text + MARQUEE_GAP
                 // Doubling lets the fixed-width window wrap past the end with
@@ -2319,19 +2121,19 @@ class BccuConnectionService : LifecycleService() {
         // pending "nav ended" clear that a transient notification-remove queued.
         guidanceClearJob?.cancel()
         if (distanceText != null) {
-            AppLogger.log("Dash", "Sending TURN_DISTANCE = \"$distanceText\"")
+            AppLogger.log("Dash", "Sending TURN_DISTANCE")
             writeLabelSlot(BccuProtocol.TURN_DISTANCE, distanceText, BccuProtocol.TURN_DISTANCE_MAX, BccuProtocol::buildTurnDistancePayload)
         }
         if (roadText != null) {
-            AppLogger.log("Dash", "Sending TURN_ROAD = \"$roadText\"")
+            AppLogger.log("Dash", "Sending TURN_ROAD")
             writeLabelSlot(BccuProtocol.TURN_ROAD, roadText, BccuProtocol.TURN_ROAD_MAX, BccuProtocol::buildTurnRoadPayload)
         }
         if (etaText != null) {
-            AppLogger.log("Dash", "Sending ETA = \"$etaText\"")
+            AppLogger.log("Dash", "Sending ETA")
             writeLabelSlot(BccuProtocol.ETA, etaText, BccuProtocol.ETA_MAX, BccuProtocol::buildEtaPayload)
         }
         if (remainingDistanceText != null) {
-            AppLogger.log("Dash", "Sending REMAINING_DISTANCE = \"$remainingDistanceText\"")
+            AppLogger.log("Dash", "Sending REMAINING_DISTANCE")
             writeLabelSlot(BccuProtocol.REMAINING_DISTANCE, remainingDistanceText, BccuProtocol.REMAINING_DISTANCE_MAX, BccuProtocol::buildRemainingDistancePayload)
         }
     }
@@ -2362,7 +2164,7 @@ class BccuConnectionService : LifecycleService() {
             // screen scroll their long text exactly like guidance does.
             writeLabelSlot(uuid, raw, maxLen, build)
         }
-        AppLogger.log("Dash", "Dash text: dist=$distance info=$info road=$road eta=$eta rem=$remaining")
+        AppLogger.log("Dash", "Updating dash text")
         write(BccuProtocol.TURN_DISTANCE, distance, BccuProtocol.TURN_DISTANCE_MAX, BccuProtocol::buildTurnDistancePayload)
         write(BccuProtocol.TURN_INFO, info, BccuProtocol.TURN_INFO_MAX, BccuProtocol::buildTurnInfoPayload)
         write(BccuProtocol.TURN_ROAD, road, BccuProtocol.TURN_ROAD_MAX, BccuProtocol::buildTurnRoadPayload)
