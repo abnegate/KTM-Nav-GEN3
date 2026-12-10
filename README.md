@@ -10,7 +10,9 @@
 </p>
 
 <p align="center">
-  <a href="../../releases/latest"><strong>Download the latest APK</strong></a>
+  <a href="https://github.com/Pavanayi1/KTM-Nav-GEN3/releases/latest"><strong>Download the upstream APK</strong></a>
+  &nbsp;|&nbsp;
+  <a href="#build-it-yourself">Build the Enduro fork</a>
   &nbsp;|&nbsp;
   <a href="#compatibility-and-setup">Compatibility</a>
   &nbsp;|&nbsp;
@@ -21,15 +23,15 @@
 
 <p align="center"><em>Unofficial beta. Not affiliated with KTM or Husqvarna, or with any other Gen-3 navigation app
 (for example <a href="https://play.google.com/store/apps/details?id=com.bikeconnect.app">Navigation for KTM (Gen 3)</a>
-on the Play Store, an independent project; see <a href="../../issues/3">#3</a>).</em></p>
+on the Play Store, an independent project; see <a href="https://github.com/Pavanayi1/KTM-Nav-GEN3/issues/3">upstream #3</a>).</em></p>
 
 > [!CAUTION]
-> **Only download Navigator from this repo's [Releases page](../../releases).** A fake copy of this project
+> **Original Navigator builds come from the [upstream Releases page](https://github.com/Pavanayi1/KTM-Nav-GEN3/releases).**
+> A fake copy of this project
 > (account `Satsumaassortativemating71` and its `github.io` site) offers a "download" that is **Windows
-> malware** in a `.zip` file. See [issue #9](../../issues/9).
+> malware** in a `.zip` file. See [upstream issue #9](https://github.com/Pavanayi1/KTM-Nav-GEN3/issues/9).
 >
 > - The real app is **only ever an `.apk` file**, never a `.zip`, `.exe` or `.cmd`.
-> - It is only published at `github.com/Pavanayi1/KTM-Nav-GEN3`. There is no website or mirror.
 > - If you downloaded a `.zip` from anywhere else, **do not open it**. If you already ran something from
 >   it on a PC, disconnect it from the internet, run a full antivirus scan and change passwords you used
 >   on that PC.
@@ -231,6 +233,20 @@ remote can reach, and Settings split into eight labelled groups.
 - **Android 16:** sideloaded apps have notification access blocked until you enable "Allow restricted
   settings" (App info → three-dot menu) before granting it.
 
+### KTM Enduro R
+
+Choose **Enduro R** during setup or under **Settings → Your KTM**. On the dash, enable Bluetooth
+and open **Settings → Connectivity → Phone Pairing → New Pairing**. Select the dash in Navigator
+and confirm the pairing prompt on the bike. [KTM 390 Enduro R owner's manual](https://mobil.ktmshop.se/bike-manuals/25_3240187_en_BA.pdf#page=47)
+
+This fork targets the **390 Enduro R (2025–2026)** with the factory connected TFT. The
+**125 Enduro R (2025–2026)** and **690 Enduro R (2026–2027)** with the connected TFT can use the
+same bike selection. Navigator checks for the dash's Bluetooth navigation service when connecting.
+Pairing, guidance and ignition-cycle reconnect still need verification on physical Enduro hardware.
+[KTM 390 Enduro R specifications](https://www.ktm.com/en-nz/models/dual-sport/2026-ktm-390-enduror.html) ·
+[Connectivity unit fitment](https://www.ktm-onlineshopping.de/p365479-Connectivity-Unit) ·
+[2026 690 Enduro R parts catalog](https://www.ktmshop.se/bike-manuals/F9703Z8_EN.pdf#page=27)
+
 ## Known issues
 
 1. First pairing needs the physical "add device" confirmation on the dash. Expected, once per bike. (The
@@ -256,9 +272,9 @@ remote can reach, and Settings split into eight labelled groups.
 
 ## Install (no build needed)
 
-Grab the APK from the [latest release](../../releases/latest) (only from there: see the warning at the
-top), copy it to your phone and open it (you'll
-need to allow "install from unknown sources"). First-ever pairing needs the physical "add device"
+Grab the APK from the [latest upstream release](https://github.com/Pavanayi1/KTM-Nav-GEN3/releases/latest),
+copy it to your phone and open it (you'll need to allow "install from unknown sources").
+First-ever pairing needs the physical "add device"
 confirmation on the bike's dash. Your pillion installs the **[Rider Intercom](https://github.com/Pavanayi1/intercom)** companion app
 ([download APK](https://github.com/Pavanayi1/intercom/raw/main/rider-intercom.apk);
 see [Rider Intercom](#rider-intercom--talk-to-your-pillion-new-in-r76)).

@@ -1,5 +1,11 @@
 # Changelog
 
+## 0.3.1-beta (Enduro fork)
+
+- Select **Enduro R** during setup or in **Settings → Your KTM** for the Enduro home card.
+- The pairing screen prioritizes devices advertising the dashboard navigation service, including
+  dashes whose Bluetooth name lacks a brand. Physical Enduro pairing and navigation still need testing.
+
 ## R78 (2026-11-07)
 
 **Duke or Adventure?** Setup now asks KTM riders which bike they ride. Pick **Duke** and the home screen
