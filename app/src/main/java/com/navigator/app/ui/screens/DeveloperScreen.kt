@@ -172,7 +172,6 @@ fun DeveloperScreen(onBack: () -> Unit) {
             contentPadding = PaddingValues(bottom = 24.dp),
             verticalArrangement = Arrangement.spacedBy(14.dp),
         ) {
-            // ===== Notification audit =====
             item {
                 GroupCard("Notification audit") {
                     Column(
@@ -180,7 +179,7 @@ fun DeveloperScreen(onBack: () -> Unit) {
                         verticalArrangement = Arrangement.spacedBy(8.dp),
                     ) {
                         Text(
-                            "Every notification the phone posted while developer mode is on, and what Navigator decided to do with it.",
+                            "Shows each notification’s source app, time, and routing decision while developer mode is on.",
                             color = Ktm.Muted2, fontFamily = Barlow, fontSize = 12.sp,
                         )
                         val auditEvents by NotificationAudit.events.collectAsState()
@@ -199,7 +198,7 @@ fun DeveloperScreen(onBack: () -> Unit) {
                                 color = Ktm.Dim, fontFamily = Barlow, fontSize = 12.sp,
                             )
                         }
-                        filtered.take(AUDIT_ROWS_SHOWN).forEach { e -> AuditRow(e) }
+                        filtered.take(AUDIT_ROWS_SHOWN).forEach { event -> AuditRow(event) }
                         if (filtered.size > AUDIT_ROWS_SHOWN) {
                             Text(
                                 "…and ${filtered.size - AUDIT_ROWS_SHOWN} older (buffer keeps the last 200)",
@@ -211,7 +210,6 @@ fun DeveloperScreen(onBack: () -> Unit) {
                 }
             }
 
-            // ===== Phone notification tests =====
             item {
                 GroupCard("Phone notification tests") {
                     SettingsRow("Post a test phone notification", showDivider = true, onClick = {
@@ -230,7 +228,7 @@ fun DeveloperScreen(onBack: () -> Unit) {
                             "REMOTE OFF dash banner when the bike is connected."
                     )
                     SettingsRow("Inject a fake WhatsApp message", showDivider = false, onClick = {
-                        injectFakeMessage(context)
+                        injectFakeMessage()
                     }) { SendLabel() }
                     RowNote(
                         "Adds an entry to the in-app notification feed and mirrors it to the dash " +
@@ -425,15 +423,15 @@ private enum class FlowTarget(val width: Int) { ROAD(32), INFO(16), BANNER(13) }
 
 private const val AUDIT_ROWS_SHOWN = 40
 
-/** One audit event: verdict + package + time, the notification text, and why. */
 @Composable
-private fun AuditRow(e: NotificationAudit.Event) {
-    val verdictColor = when (e.verdict) {
-        NotificationAudit.Verdict.NAV -> Ktm.Orange
-        NotificationAudit.Verdict.MIRRORED -> Ktm.Green
-        NotificationAudit.Verdict.CAPTURED -> Ktm.TextSecondary
-        NotificationAudit.Verdict.SKIPPED -> Ktm.Dim
-    }
+private fun AuditRow(event: NotificationAudit.Event) {
+    val verdictColor =
+        when (event.verdict) {
+            NotificationAudit.Verdict.NAV -> Ktm.Orange
+            NotificationAudit.Verdict.MIRRORED -> Ktm.Green
+            NotificationAudit.Verdict.CAPTURED -> Ktm.TextSecondary
+            NotificationAudit.Verdict.SKIPPED -> Ktm.Dim
+        }
     Column(
         modifier = Modifier
             .fillMaxWidth()
@@ -449,19 +447,15 @@ private fun AuditRow(e: NotificationAudit.Event) {
             verticalAlignment = Alignment.CenterVertically,
         ) {
             Text(
-                "${e.verdict.name}  ${e.packageName}",
+                "${event.verdict.name}  ${event.packageName}",
                 color = verdictColor, fontFamily = JetBrainsMono, fontSize = 10.sp, maxLines = 1,
             )
             Text(
-                java.text.SimpleDateFormat("HH:mm:ss", java.util.Locale.US).format(java.util.Date(e.timeMs)),
+                java.text.SimpleDateFormat("HH:mm:ss", java.util.Locale.US).format(java.util.Date(event.timeMs)),
                 color = Ktm.Dim, fontFamily = JetBrainsMono, fontSize = 10.sp,
             )
         }
-        val body = if (e.title.isNotBlank()) "${e.title}: ${e.text}" else e.text
-        if (body.isNotBlank()) {
-            Text(body, color = Ktm.TextPrimary, fontFamily = Barlow, fontSize = 12.sp, maxLines = 2)
-        }
-        Text(e.reason, color = Ktm.Muted2, fontFamily = Barlow, fontSize = 10.sp, maxLines = 1)
+        Text(event.decision.description, color = Ktm.Muted2, fontFamily = Barlow, fontSize = 10.sp, maxLines = 1)
     }
 }
 
@@ -492,11 +486,9 @@ private fun postDevTestNotification(context: android.content.Context) {
 }
 
 /**
- * Injects a fake mirrored message end-to-end EXCEPT the system-listener hop:
- * in-app feed entry, dash banner, and an audit record - the same three places
- * a real WhatsApp message lands.
+ * Exercises the in-app feed, dash banner, and routing audit with a test message.
  */
-private fun injectFakeMessage(context: android.content.Context) {
+private fun injectFakeMessage() {
     val time = java.text.SimpleDateFormat("HH:mm:ss", java.util.Locale.US).format(java.util.Date())
     val title = "Dev Tester"
     val text = "Fake message injected at $time"
@@ -517,11 +509,7 @@ private fun injectFakeMessage(context: android.content.Context) {
         NotificationAudit.Event(
             timeMs = System.currentTimeMillis(),
             packageName = "com.whatsapp",
-            title = title,
-            text = text,
-            category = null,
-            verdict = NotificationAudit.Verdict.MIRRORED,
-            reason = "Injected from Developer settings",
+            decision = NotificationAudit.Decision.DEVELOPER_TEST,
         )
     )
 }

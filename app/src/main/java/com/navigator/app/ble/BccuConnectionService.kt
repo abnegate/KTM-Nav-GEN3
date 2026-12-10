@@ -1905,7 +1905,7 @@ class BccuConnectionService : LifecycleService() {
                 return decoded
             }
         }
-        AppLogger.log("Nav", "!! Unrecognised 070b frame: ${BccuCrypto.hex(value)}")
+        AppLogger.log("Nav", "!! Unrecognised 070b frame (${value.size} bytes)")
         return null
     }
 
@@ -1944,7 +1944,7 @@ class BccuConnectionService : LifecycleService() {
             return
         }
         favorites.forEachIndexed { index, favorite ->
-            AppLogger.log("Nav", "Favourite $index = \"${favorite.title}\" (${favorite.label})")
+            AppLogger.log("Nav", "Sending favourite entry $index")
             val payload = BccuProtocol.buildWaypointItemPayload(
                 responseCode = BccuProtocol.NavResponseCode.OK,
                 responsePhrase = "OK",
@@ -1986,7 +1986,7 @@ class BccuConnectionService : LifecycleService() {
             sendNotification("No such place", BccuProtocol.NotificationIcon.NOTIFICATION_WAYPOINT)
             return
         }
-        AppLogger.log("Nav", "Dash started navigation to \"${favorite.title}\" (${favorite.target})")
+        AppLogger.log("Nav", "Dash started navigation to favourite entry $waypointId")
         sendNotification("Routing ${favorite.title}", BccuProtocol.NotificationIcon.NOTIFICATION_WAYPOINT)
         // mode=l is Maps' two-wheeler routing - same as the Waypoint "GO" button.
         val uri = android.net.Uri.parse("google.navigation:q=${android.net.Uri.encode(favorite.target)}&mode=l")
@@ -2052,7 +2052,7 @@ class BccuConnectionService : LifecycleService() {
         val key = activeSessionKey
         val iv = tempIv
         if (key == null || iv == null) {
-            AppLogger.log("Dash", "!! Cannot send NOTIFICATION \"$rawText\" - not authenticated yet (state=${_connectionState.value})")
+            AppLogger.log("Dash", "!! Cannot send NOTIFICATION - not authenticated yet (state=${_connectionState.value})")
             return
         }
         // The dash renders a plain ASCII font: strip emoji and any non-ASCII
@@ -2066,10 +2066,10 @@ class BccuConnectionService : LifecycleService() {
 
         val marquee = AppSettings(this).marqueeEnabled && text.length > NOTIFICATION_BANNER_CHARS
         if (marquee) {
-            AppLogger.log("Dash", "Sending NOTIFICATION (marquee) icon=${icon.name} text=\"$text\"")
+            AppLogger.log("Dash", "Sending NOTIFICATION (marquee) icon=${icon.name}")
             marqueeJob = lifecycleScope.launch { runMarquee(text, icon) }
         } else {
-            AppLogger.log("Dash", "Sending NOTIFICATION icon=${icon.name} text=\"$text\"")
+            AppLogger.log("Dash", "Sending NOTIFICATION icon=${icon.name}")
             writeNotificationFrame(text, icon, BccuProtocol.Visibility.FULL)
             clearJob = lifecycleScope.launch {
                 delay(NOTIFICATION_CLEAR_DELAY_MS)
@@ -2123,7 +2123,7 @@ class BccuConnectionService : LifecycleService() {
         marqueeJob?.cancel()
         lastNotificationIcon = BccuProtocol.NotificationIcon.NOTIFICATION_WAYPOINT
         bannerOwnedByMessage = true
-        AppLogger.log("Dash", "Sending TRACK banner (scroll once): \"$text\"")
+        AppLogger.log("Dash", "Sending TRACK banner (scroll once)")
         if (text.length > NOTIFICATION_BANNER_CHARS) {
             marqueeJob = lifecycleScope.launch {
                 runMarquee(text, BccuProtocol.NotificationIcon.NOTIFICATION_WAYPOINT, cycles = 1)
@@ -2205,7 +2205,7 @@ class BccuConnectionService : LifecycleService() {
         val iv = tempIv ?: return
         val name = AppSettings(this).userName?.trim()
         val text = if (!name.isNullOrBlank()) "Hi $name!" else "Welcome!"
-        AppLogger.log("Dash", "Sending connect greeting: \"$text\"")
+        AppLogger.log("Dash", "Sending connect greeting")
         val full = BccuProtocol.Visibility.FULL
         writeCharacteristic(BccuProtocol.TURN_ICON,
             BccuCrypto.encryptData(BccuProtocol.buildTurnIconPayload(BccuProtocol.TurnIcon.START, full), key, iv), coalesce = true)
@@ -2286,7 +2286,7 @@ class BccuConnectionService : LifecycleService() {
             val running = slotScrolls[uuid]
             if (running != null && running.first == text && running.second.isActive) return
             running?.second?.cancel()
-            AppLogger.log("Dash", "Slot marquee (${maxLen}ch): \"$text\"")
+            AppLogger.log("Dash", "Slot marquee started for $uuid")
             val job = lifecycleScope.launch {
                 val loop = text + MARQUEE_GAP
                 // Doubling lets the fixed-width window wrap past the end with
@@ -2319,19 +2319,19 @@ class BccuConnectionService : LifecycleService() {
         // pending "nav ended" clear that a transient notification-remove queued.
         guidanceClearJob?.cancel()
         if (distanceText != null) {
-            AppLogger.log("Dash", "Sending TURN_DISTANCE = \"$distanceText\"")
+            AppLogger.log("Dash", "Sending TURN_DISTANCE")
             writeLabelSlot(BccuProtocol.TURN_DISTANCE, distanceText, BccuProtocol.TURN_DISTANCE_MAX, BccuProtocol::buildTurnDistancePayload)
         }
         if (roadText != null) {
-            AppLogger.log("Dash", "Sending TURN_ROAD = \"$roadText\"")
+            AppLogger.log("Dash", "Sending TURN_ROAD")
             writeLabelSlot(BccuProtocol.TURN_ROAD, roadText, BccuProtocol.TURN_ROAD_MAX, BccuProtocol::buildTurnRoadPayload)
         }
         if (etaText != null) {
-            AppLogger.log("Dash", "Sending ETA = \"$etaText\"")
+            AppLogger.log("Dash", "Sending ETA")
             writeLabelSlot(BccuProtocol.ETA, etaText, BccuProtocol.ETA_MAX, BccuProtocol::buildEtaPayload)
         }
         if (remainingDistanceText != null) {
-            AppLogger.log("Dash", "Sending REMAINING_DISTANCE = \"$remainingDistanceText\"")
+            AppLogger.log("Dash", "Sending REMAINING_DISTANCE")
             writeLabelSlot(BccuProtocol.REMAINING_DISTANCE, remainingDistanceText, BccuProtocol.REMAINING_DISTANCE_MAX, BccuProtocol::buildRemainingDistancePayload)
         }
     }
@@ -2362,7 +2362,7 @@ class BccuConnectionService : LifecycleService() {
             // screen scroll their long text exactly like guidance does.
             writeLabelSlot(uuid, raw, maxLen, build)
         }
-        AppLogger.log("Dash", "Dash text: dist=$distance info=$info road=$road eta=$eta rem=$remaining")
+        AppLogger.log("Dash", "Updating dash text")
         write(BccuProtocol.TURN_DISTANCE, distance, BccuProtocol.TURN_DISTANCE_MAX, BccuProtocol::buildTurnDistancePayload)
         write(BccuProtocol.TURN_INFO, info, BccuProtocol.TURN_INFO_MAX, BccuProtocol::buildTurnInfoPayload)
         write(BccuProtocol.TURN_ROAD, road, BccuProtocol.TURN_ROAD_MAX, BccuProtocol::buildTurnRoadPayload)

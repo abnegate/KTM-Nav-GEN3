@@ -21,29 +21,25 @@ import java.io.FileOutputStream
  *
  * This ships with an empty table - we have no way to read BikeConnect's own
  * hash table (it lives inside a method JADX could not decompile) - so it
- * starts by collecting real data: any unrecognized icon gets its hash logged
- * and its bitmap saved to disk, the same "please help us label this" flow
- * BikeConnect's own UI uses. Once a saved icon is confirmed against what the
- * phone's screen actually showed at that moment, add its hash to
- * knownHashes below and it becomes an exact, no-guessing match from then on.
+ * starts by collecting unknown maneuver glyphs for on-device calibration.
+ * The maneuver detector screens candidate images before saving them.
  */
 object IconHashCache {
 
     // Confirmed hash -> icon mappings. Empty until real rides confirm some -
     // check Download/Navigator/unknown_turn_icons (or the app-private
-    // equivalent) for saved PNGs, cross-reference against what the phone
-    // screen showed at that log timestamp, then add entries here.
+    // equivalent) for saved PNGs and match them to the corresponding glyphs.
     private val knownHashes: Map<Int, BccuProtocol.TurnIcon> = mapOf(
         // example once confirmed: -123456789 to BccuProtocol.TurnIcon.LIGHT_LEFT,
     )
 
-    private val seenHashesThisSession = mutableSetOf<Int>()
-
-    fun lookup(bitmap: Bitmap, context: Context): BccuProtocol.TurnIcon? {
-        val hash = hashBitmap(bitmap)
+    fun lookup(
+        hash: Int,
+        context: Context,
+    ): BccuProtocol.TurnIcon? {
         val known = knownHashes[hash]
         if (known != null) {
-            AppLogger.log("IconCache", "Exact hash match: $hash -> ${known.name}")
+            AppLogger.log("IconCache", "Exact glyph match -> ${known.name}")
             return known
         }
         // User calibration from the Turn-icon calibration screen - exact and
@@ -51,15 +47,9 @@ object IconHashCache {
         AppSettings(context).getTurnCalibration(hash)?.let { name ->
             val icon = BccuProtocol.TurnIcon.entries.firstOrNull { it.name == name }
             if (icon != null) {
-                AppLogger.log("IconCache", "Calibrated hash match: $hash -> ${icon.name}")
+                AppLogger.log("IconCache", "Calibrated glyph match -> ${icon.name}")
                 return icon
             }
-        }
-        // Always keep the latest bitmap on disk for this hash so the calibration
-        // screen has something to show (overwrite is fine - same hash, same pixels).
-        saveUnknownIcon(bitmap, hash, context)
-        if (seenHashesThisSession.add(hash)) {
-            AppLogger.log("IconCache", "Unrecognized icon hash=$hash - saved for calibration")
         }
         return null
     }
@@ -77,22 +67,26 @@ object IconHashCache {
         }
     }
 
-    private fun hashBitmap(bitmap: Bitmap): Int {
+    fun hashBitmap(bitmap: Bitmap): Int {
         val pixels = IntArray(bitmap.width * bitmap.height)
         bitmap.getPixels(pixels, 0, bitmap.width, 0, 0, bitmap.width, bitmap.height)
         return pixels.contentHashCode()
     }
 
-    private fun saveUnknownIcon(bitmap: Bitmap, hash: Int, context: Context) {
+    fun saveUnknownIcon(
+        bitmap: Bitmap,
+        hash: Int,
+        context: Context,
+    ) {
         try {
             val dir = savedIconsDir(context)
             dir.mkdirs()
             val file = File(dir, "icon_$hash.png")
             if (file.exists()) return // same hash = same pixels, no need to rewrite
             FileOutputStream(file).use { bitmap.compress(Bitmap.CompressFormat.PNG, 100, it) }
-            AppLogger.log("IconCache", "Saved unknown icon to ${file.absolutePath}")
+            AppLogger.log("IconCache", "Saved unknown maneuver icon for calibration")
         } catch (e: Exception) {
-            AppLogger.log("IconCache", "!! Failed to save unknown icon: $e")
+            AppLogger.log("IconCache", "!! Failed to save unknown icon (${e.javaClass.simpleName})")
         }
     }
 }

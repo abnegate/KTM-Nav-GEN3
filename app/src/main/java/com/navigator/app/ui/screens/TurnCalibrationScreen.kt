@@ -115,7 +115,7 @@ fun TurnCalibrationScreen(onBack: () -> Unit) {
                     isWorking = { icon -> settings.getIconTestResult("turn_${icon.name}") == "works" },
                     onAssign = { icon ->
                         settings.setTurnCalibration(hash, icon.name)
-                        AppLogger.log("IconCache", "Calibrated hash=$hash -> ${icon.name}")
+                        AppLogger.log("IconCache", "Calibrated glyph -> ${icon.name}")
                         BccuConnectionService.sendTurnIconIfRunning(icon)
                         refresh++
                     },

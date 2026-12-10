@@ -204,7 +204,7 @@ class RemoteControlAccessibilityService : AccessibilityService() {
         node.performAction(AccessibilityNodeInfo.ACTION_ACCESSIBILITY_FOCUS)
         node.performAction(AccessibilityNodeInfo.AccessibilityAction.ACTION_SHOW_ON_SCREEN.id)
         showHighlight(node)
-        AppLogger.log("Gamepad", "select ${selectionIndex + 1}/${nodes.size} ${describe(node)}")
+        AppLogger.log("Gamepad", "select ${selectionIndex + 1}/${nodes.size}")
     }
 
     // --- Visible selection highlight (accessibility overlay) ---
@@ -267,7 +267,7 @@ class RemoteControlAccessibilityService : AccessibilityService() {
         while (target != null && !target.isClickable) target = target.parent
         val hit = target ?: nodes[selectionIndex]
         val ok = hit.performAction(AccessibilityNodeInfo.ACTION_CLICK)
-        AppLogger.log("Gamepad", "SELECT -> click ${describe(hit)} ${if (ok) "" else "(failed, tapping)"}")
+        AppLogger.log("Gamepad", "SELECT -> click ${if (ok) "succeeded" else "failed, tapping"}")
         if (!ok) {
             // ACTION_CLICK fails on launcher icons / custom views that aren't
             // reported clickable - dispatch a real tap at the node's centre so it
@@ -302,7 +302,7 @@ class RemoteControlAccessibilityService : AccessibilityService() {
         while (target != null && !target.isLongClickable) target = target.parent
         val hit = target
         val ok = hit?.performAction(AccessibilityNodeInfo.ACTION_LONG_CLICK) ?: false
-        AppLogger.log("Gamepad", "SET long -> long-click ${describe(node)} ${if (ok) "" else "(fallback tap)"}")
+        AppLogger.log("Gamepad", "SET long -> long-click ${if (ok) "succeeded" else "fallback tap"}")
         if (!ok) {
             // Held tap gesture as fallback (600ms = system long-press threshold).
             val r = android.graphics.Rect()
@@ -369,13 +369,6 @@ class RemoteControlAccessibilityService : AccessibilityService() {
             firstScrollable(c)?.let { return it }
         }
         return null
-    }
-
-    private fun describe(node: AccessibilityNodeInfo): String {
-        val text = node.text?.toString()?.take(24)
-        val desc = node.contentDescription?.toString()?.take(24)
-        val cls = node.className?.toString()?.substringAfterLast('.')
-        return "[$cls${if (!text.isNullOrBlank()) " '$text'" else if (!desc.isNullOrBlank()) " '$desc'" else ""}]"
     }
 
     override fun onAccessibilityEvent(event: AccessibilityEvent?) {

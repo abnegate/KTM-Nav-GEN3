@@ -6,6 +6,7 @@ import android.service.notification.StatusBarNotification
 import com.navigator.app.ble.BccuConnectionService
 import com.navigator.app.ble.BccuProtocol
 import com.navigator.app.logging.AppLogger
+import com.navigator.app.notifications.NotificationAudit.Decision
 import com.navigator.app.settings.AppSettings
 
 /**
@@ -70,7 +71,6 @@ class AppNotificationListener : NotificationListenerService() {
         val extras = sbn.notification.extras
         val title = extras.getCharSequence(Notification.EXTRA_TITLE)?.toString().orEmpty()
         val text = extras.getCharSequence(Notification.EXTRA_TEXT)?.toString().orEmpty()
-        AppLogger.log("Notif", "Posted: pkg=$packageName category=${sbn.notification.category} title=\"$title\"")
 
         // Any notification at all is a free wake-up for the one component of
         // ours the system keeps alive, so use it to ask whether the bike is
@@ -84,30 +84,27 @@ class AppNotificationListener : NotificationListenerService() {
         // the Developer screen can answer "why did/didn't that reach the dash".
         // A plain-prefs boolean read - cheap enough for this per-notification path.
         val auditing = settings.devModeEnabled
-        fun audit(verdict: NotificationAudit.Verdict, reason: String) {
+
+        fun audit(decision: Decision) {
             if (!auditing) return
             NotificationAudit.record(
                 NotificationAudit.Event(
                     timeMs = System.currentTimeMillis(),
                     packageName = packageName,
-                    title = title,
-                    text = text,
-                    category = sbn.notification.category,
-                    verdict = verdict,
-                    reason = reason,
+                    decision = decision,
                 )
             )
         }
 
         if (title.isBlank() && text.isBlank()) {
-            audit(NotificationAudit.Verdict.SKIPPED, "Empty title and text")
+            audit(Decision.EMPTY)
             return
         }
 
         val isNav = isNavigationNotification(sbn, settings) && isLiveGuidance(sbn)
 
         if (isNav) {
-            audit(NotificationAudit.Verdict.NAV, "Turn-by-turn guidance → dash center view")
+            audit(Decision.GUIDANCE)
             // Guidance has started/continued and it belongs on the dash: if the
             // service isn't up (idle shutdown, or the app was never opened this
             // boot) this is what brings it back, so the bike gets the same
@@ -122,19 +119,7 @@ class AppNotificationListener : NotificationListenerService() {
             )
             val distance = fields.distance
             val road = fields.road
-            AppLogger.log("Notif", "Nav update from $packageName: title=\"$title\" text=\"$text\" -> distance=\"$distance\" road=\"$road\"")
-            // Dump every extras key so we can see, from real logs, exactly which
-            // field carries ETA/duration/remaining-distance - no guessing which
-            // Android notification extra Google Maps uses for that subtitle line.
-            // Gated: a nav notification carries 15-30 extras and is reposted
-            // every second or two for the whole ride, so unconditionally this
-            // was tens of log lines per second on the main thread. It's a
-            // diagnostic, so it runs when the rider is actually diagnosing.
-            if (AppLogger.fileLoggingEnabled) {
-                for (key in extras.keySet()) {
-                    AppLogger.log("Notif", "  extra[$key] = ${extras.get(key)}")
-                }
-            }
+            AppLogger.log("Notif", "Nav update from $packageName")
             NotificationRepository.updateNavText(packageName, navText)
             val subText = extras.getCharSequence(Notification.EXTRA_SUB_TEXT)?.toString().orEmpty()
             val (etaText, remainingDistanceText) = parseEtaAndRemainingDistance(subText)
@@ -165,7 +150,6 @@ class AppNotificationListener : NotificationListenerService() {
                     remaining = remainingDistanceText,
                 )
             }
-            captureManeuverIconIfEnabled(sbn, title, text)
             val guessedIcon = TurnIconHeuristic.guessDirection(this, sbn)
             guessedIcon?.let { BccuConnectionService.sendTurnIconIfRunning(it) }
             // Stereo approach beeps: left ear = left turn, right ear = right turn,
@@ -193,7 +177,7 @@ class AppNotificationListener : NotificationListenerService() {
         }
 
         if (packageName !in settings.notificationSourceApps) {
-            audit(NotificationAudit.Verdict.SKIPPED, "App not in the mirrored-apps list")
+            audit(Decision.APP_EXCLUDED)
             return
         }
 
@@ -203,12 +187,12 @@ class AppNotificationListener : NotificationListenerService() {
         val n = sbn.notification
         if (n.flags and Notification.FLAG_GROUP_SUMMARY != 0) {
             AppLogger.log("Notif", "Skipping group-summary notification from $packageName")
-            audit(NotificationAudit.Verdict.SKIPPED, "Group-summary notification")
+            audit(Decision.GROUP_SUMMARY)
             return
         }
         if (extras.getBoolean(Notification.EXTRA_IS_GROUP_CONVERSATION, false)) {
-            AppLogger.log("Notif", "Skipping GROUP conversation from $packageName: \"$title\"")
-            audit(NotificationAudit.Verdict.SKIPPED, "Group conversation")
+            AppLogger.log("Notif", "Skipping group conversation from $packageName")
+            audit(Decision.GROUP_CONVERSATION)
             return
         }
         // WhatsApp fallback for older notification styles: group messages title
@@ -217,8 +201,8 @@ class AppNotificationListener : NotificationListenerService() {
             (extras.getCharSequence(Notification.EXTRA_CONVERSATION_TITLE) != null &&
                 extras.getBoolean(Notification.EXTRA_IS_GROUP_CONVERSATION, true))
         ) {
-            AppLogger.log("Notif", "Skipping WhatsApp group (conversation title present): \"$title\"")
-            audit(NotificationAudit.Verdict.SKIPPED, "WhatsApp group (conversation title)")
+            AppLogger.log("Notif", "Skipping WhatsApp group conversation")
+            audit(Decision.WHATSAPP_GROUP)
             return
         }
 
@@ -231,7 +215,7 @@ class AppNotificationListener : NotificationListenerService() {
         }
 
         val combined = if (title.isNotBlank()) "$title: $text" else text
-        AppLogger.log("Notif", "Captured from $packageName ($appLabel): $combined")
+        AppLogger.log("Notif", "Captured from $packageName")
         NotificationRepository.addEntry(
             NotificationEntry(
                 packageName = packageName,
@@ -246,9 +230,9 @@ class AppNotificationListener : NotificationListenerService() {
         // pushing non-navigation notifications to the dash while mirroring is off.
         if (settings.mirrorEnabled) {
             BccuConnectionService.sendNotificationIfRunning(combined, dashIcon)
-            audit(NotificationAudit.Verdict.MIRRORED, "Sent to dash banner")
+            audit(Decision.DASH_BANNER)
         } else {
-            audit(NotificationAudit.Verdict.CAPTURED, "Mirroring off - kept in-app only")
+            audit(Decision.IN_APP_FEED)
         }
     }
 
@@ -342,35 +326,6 @@ class AppNotificationListener : NotificationListenerService() {
             // only when navigation has genuinely ended.
             BccuConnectionService.clearGuidanceIfRunning()
             NotificationRepository.clearNav()
-        }
-    }
-
-    /**
-     * Debug maneuver-icon harvester, OFF unless a marker file
-     * `files/CAPTURE_MANEUVERS` exists (create it with adb during an emulator
-     * session; it never exists for real users). Saves each distinct maneuver
-     * largeIcon to `files/maps_capture/<label>__<hash>.png`, where <label> is the
-     * nav app's own instruction text - giving a ground-truth-labeled bitmap set
-     * to validate the text parser and the geometric fallback against real Maps.
-     */
-    private fun captureManeuverIconIfEnabled(sbn: StatusBarNotification, title: String, text: String) {
-        try {
-            val dir = filesDir
-            val marker = java.io.File(dir, "CAPTURE_MANEUVERS")
-            if (!marker.exists()) return
-            val bitmap = TurnIconHeuristic.loadManeuverBitmap(this, sbn) ?: return
-            val pixels = IntArray(bitmap.width * bitmap.height)
-            bitmap.getPixels(pixels, 0, bitmap.width, 0, 0, bitmap.width, bitmap.height)
-            val hash = pixels.contentHashCode()
-            val label = (text.ifBlank { title }).lowercase()
-                .replace(Regex("[^a-z0-9]+"), "_").trim('_').take(40).ifBlank { "unlabeled" }
-            val outDir = java.io.File(dir, "maps_capture").apply { mkdirs() }
-            val file = java.io.File(outDir, "${label}__${hash}.png")
-            if (file.exists()) return
-            java.io.FileOutputStream(file).use { bitmap.compress(android.graphics.Bitmap.CompressFormat.PNG, 100, it) }
-            AppLogger.log("Capture", "Saved maneuver icon: text=\"$text\" hash=$hash -> ${file.name}")
-        } catch (e: Exception) {
-            AppLogger.log("Capture", "!! capture failed: $e")
         }
     }
 
