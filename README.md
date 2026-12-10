@@ -272,6 +272,8 @@ Pairing, guidance and ignition-cycle reconnect still need verification on physic
 
 ## Install (no build needed)
 
+For the Enduro R selection, follow [Build it yourself](#build-it-yourself) to build this fork.
+
 Grab the APK from the [latest upstream release](https://github.com/Pavanayi1/KTM-Nav-GEN3/releases/latest),
 copy it to your phone and open it (you'll need to allow "install from unknown sources").
 First-ever pairing needs the physical "add device"
@@ -299,6 +301,11 @@ echo "sdk.dir=$HOME/Library/Android/sdk" > local.properties   # macOS
 ./gradlew :app:assembleDebug
 # -> app/build/outputs/apk/debug/app-debug.apk
 ```
+
+Android requires a fresh install of the fork's default debug APK when a differently signed upstream
+APK is installed. Uninstalling upstream clears local rides, pairing and bike preferences. If replacing
+upstream, use **Back up all rides (.zip)** in Settings before uninstalling. After installing the fork,
+select **Enduro R**, pair the dash again and use **Restore rides from a backup** if needed.
 
 Install to a connected phone with `adb install -r app/build/outputs/apk/debug/app-debug.apk`.
 
