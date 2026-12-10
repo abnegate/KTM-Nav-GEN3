@@ -4,6 +4,7 @@ import android.content.Context
 import android.content.SharedPreferences
 import androidx.security.crypto.EncryptedSharedPreferences
 import androidx.security.crypto.MasterKey
+import com.navigator.app.ui.components.BikeModel
 
 /**
  * Single place for all persisted app configuration: bonded bike address,
@@ -113,13 +114,11 @@ class AppSettings(context: Context) {
         set(value) = pairingPrefs.edit().putString(KEY_BRAND, value.id).apply()
 
     /**
-     * Which KTM the rider has, for the home card's artwork and headline: the
-     * Duke (naked street bike, "READY TO RACE") or the Adventure (the original
-     * art, "READY TO RIDE"). Asked in onboarding; changeable in Settings.
-     * Plain store beside [brand], for the same reason.
+     * KTM home card artwork and headline. Set in onboarding or Settings
+     * and stored in the same preferences as [brand].
      */
-    var bikeModel: com.navigator.app.ui.components.BikeModel
-        get() = com.navigator.app.ui.components.BikeModel.fromId(pairingPrefs.getString(KEY_BIKE_MODEL, null))
+    var bikeModel: BikeModel
+        get() = BikeModel.fromId(pairingPrefs.getString(KEY_BIKE_MODEL, null))
         set(value) = pairingPrefs.edit().putString(KEY_BIKE_MODEL, value.id).apply()
 
     /** True once the rider has explicitly picked a brand (so first-run shows brand select). */

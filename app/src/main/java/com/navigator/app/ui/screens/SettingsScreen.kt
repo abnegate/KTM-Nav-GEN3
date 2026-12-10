@@ -7,7 +7,6 @@ import android.content.pm.PackageManager
 import android.net.Uri
 import android.os.Build
 import android.os.PowerManager
-import android.provider.Settings as AndroidSettings
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
@@ -23,6 +22,7 @@ import androidx.compose.foundation.layout.systemBarsPadding
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.selection.selectable
+import androidx.compose.foundation.selection.selectableGroup
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
@@ -35,24 +35,22 @@ import androidx.compose.material3.RadioButton
 import androidx.compose.material3.RadioButtonDefaults
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
+import androidx.compose.material3.minimumInteractiveComponentSize
 import androidx.compose.runtime.Composable
-import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.DisposableEffect
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
-import kotlinx.coroutines.Dispatchers
-import kotlinx.coroutines.launch
-import kotlinx.coroutines.withContext
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.platform.LocalContext
-import com.navigator.app.gemini.GeminiSummarizer
 import androidx.compose.ui.platform.LocalLifecycleOwner
+import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.text.font.FontStyle
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
@@ -62,20 +60,40 @@ import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleEventObserver
 import com.navigator.app.ble.BccuConnectionService
 import com.navigator.app.ble.BccuProtocol
+import com.navigator.app.gemini.GeminiSummarizer
 import com.navigator.app.settings.AppSettings
+import com.navigator.app.ui.components.BikeModel
 import com.navigator.app.ui.components.Eyebrow
 import com.navigator.app.ui.components.GroupCard
-import com.navigator.app.ui.components.RowNote
-import com.navigator.app.ui.components.Segmented
 import com.navigator.app.ui.components.KtmToggle
 import com.navigator.app.ui.components.MonoValue
+import com.navigator.app.ui.components.RowNote
+import com.navigator.app.ui.components.Segmented
 import com.navigator.app.ui.components.SettingsRow
 import com.navigator.app.ui.theme.Barlow
 import com.navigator.app.ui.theme.BarlowCondensed
+import com.navigator.app.ui.theme.Brand
 import com.navigator.app.ui.theme.Ktm
 import com.navigator.app.ui.theme.NavIcons
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
+import android.provider.Settings as AndroidSettings
 
-private enum class SettingsDialog { NONE, NAME, GEMINI, GEMINI_MODEL, GEMINI_MODEL_CUSTOM, NAV_APP, MIRROR_APPS, CALL_AUDIO, OVERSPEED_LIMIT, HOME_PLACE, WORK_PLACE }
+private enum class SettingsDialog {
+    NONE,
+    BIKE_MODEL,
+    NAME,
+    GEMINI,
+    GEMINI_MODEL,
+    GEMINI_MODEL_CUSTOM,
+    NAV_APP,
+    MIRROR_APPS,
+    CALL_AUDIO,
+    OVERSPEED_LIMIT,
+    HOME_PLACE,
+    WORK_PLACE,
+}
 
 /**
  * Settings (screen 05) — the §5 restructure into four labelled groups
@@ -89,6 +107,8 @@ private enum class SettingsDialog { NONE, NAME, GEMINI, GEMINI_MODEL, GEMINI_MOD
 @Composable
 fun SettingsScreen(
     settings: AppSettings,
+    bikeModel: BikeModel,
+    onBikeModelChange: (BikeModel) -> Unit,
     onBack: () -> Unit,
     onOpenLogs: () -> Unit,
     onOpenSymbolTest: () -> Unit,
@@ -282,7 +302,6 @@ fun SettingsScreen(
             contentPadding = androidx.compose.foundation.layout.PaddingValues(bottom = 24.dp, top = 6.dp),
             verticalArrangement = Arrangement.spacedBy(16.dp),
         ) {
-            // ===== Connection =====
             item {
                 GroupCard("Connection") {
                     SettingsRow("Vehicle", showDivider = true) {
@@ -303,16 +322,12 @@ fun SettingsScreen(
                     SettingsRow("Change bike / brand", showDivider = true, onClick = onChangeBrand) {
                         MonoValue("${com.navigator.app.ui.theme.themeFor(settings.brand).displayName} ›")
                     }
-                    if (settings.brand == com.navigator.app.ui.theme.Brand.KTM) {
-                        // Two options, so a tap flips it: the home card's art
-                        // and headline follow ("READY TO RACE" for the Duke).
-                        var bikeModel by remember { mutableStateOf(settings.bikeModel) }
-                        SettingsRow("Your KTM", showDivider = true, onClick = {
-                            bikeModel = if (bikeModel == com.navigator.app.ui.components.BikeModel.DUKE)
-                                com.navigator.app.ui.components.BikeModel.ADVENTURE
-                            else com.navigator.app.ui.components.BikeModel.DUKE
-                            settings.bikeModel = bikeModel
-                        }) {
+                    if (settings.brand == Brand.KTM) {
+                        SettingsRow(
+                            "Your KTM",
+                            showDivider = true,
+                            onClick = { dialog = SettingsDialog.BIKE_MODEL },
+                        ) {
                             MonoValue("${bikeModel.label} ›")
                         }
                     }
@@ -882,8 +897,21 @@ fun SettingsScreen(
         }
     }
 
-    // ===== Dialogs =====
     when (dialog) {
+        SettingsDialog.BIKE_MODEL -> {
+            SingleChoiceDialog(
+                title = "Your KTM",
+                options = BikeModel.entries,
+                labelFor = BikeModel::label,
+                selected = bikeModel,
+                onDismiss = { dialog = SettingsDialog.NONE },
+                onSelect = {
+                    onBikeModelChange(it)
+                    dialog = SettingsDialog.NONE
+                },
+            )
+        }
+
         SettingsDialog.NAME -> TextFieldDialog(
             title = "Your name", initial = userName, label = "Name",
             onDismiss = { dialog = SettingsDialog.NONE },
@@ -1136,17 +1164,27 @@ private fun <T> SingleChoiceDialog(
             if (options.isEmpty()) {
                 Text("Nothing available.", color = Ktm.Dim, fontFamily = Barlow)
             } else {
-                Column(modifier = Modifier.verticalScroll(rememberScrollState())) {
+                Column(modifier = Modifier.verticalScroll(rememberScrollState()).selectableGroup()) {
                     options.forEach { option ->
                         Row(
                             modifier = Modifier.fillMaxWidth()
-                                .selectable(selected == option) { onSelect(option) }
+                                .selectable(
+                                    selected = selected == option,
+                                    onClick = { onSelect(option) },
+                                    role = Role.RadioButton,
+                                )
                                 .padding(vertical = 6.dp),
                             verticalAlignment = Alignment.CenterVertically,
                         ) {
                             RadioButton(
-                                selected = selected == option, onClick = { onSelect(option) },
-                                colors = RadioButtonDefaults.colors(selectedColor = Ktm.Orange, unselectedColor = Ktm.Dim),
+                                selected = selected == option,
+                                onClick = null,
+                                modifier = Modifier.minimumInteractiveComponentSize(),
+                                colors =
+                                    RadioButtonDefaults.colors(
+                                        selectedColor = Ktm.Orange,
+                                        unselectedColor = Ktm.Dim,
+                                    ),
                             )
                             Text(
                                 labelFor(option), color = Ktm.TextPrimary, fontFamily = Barlow,

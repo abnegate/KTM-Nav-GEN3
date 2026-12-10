@@ -5,25 +5,25 @@ import android.content.Intent
 import android.net.Uri
 import android.os.Build
 import android.os.Bundle
-import androidx.compose.animation.togetherWith
 import android.provider.Settings
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
 import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
-import androidx.compose.ui.draw.clip
-import androidx.compose.ui.unit.dp
-import androidx.compose.ui.unit.sp
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
 import androidx.core.content.ContextCompat
 import androidx.core.view.WindowCompat
 import androidx.lifecycle.lifecycleScope
@@ -37,6 +37,7 @@ import com.navigator.app.logging.AppLogger
 import com.navigator.app.notifications.NotificationRepository
 import com.navigator.app.settings.AppSettings
 import com.navigator.app.telephony.CallStateMonitor
+import com.navigator.app.ui.components.BikeModel
 import com.navigator.app.ui.screens.DirectionScreen
 import com.navigator.app.ui.screens.GridMenuScreen
 import com.navigator.app.ui.screens.NotificationScreen
@@ -410,6 +411,11 @@ private fun NavigatorApp(
             }
         )
     }
+    var bikeModel by remember(settings) { mutableStateOf(settings.bikeModel) }
+    val onBikeModelChange: (BikeModel) -> Unit = { model ->
+        settings.bikeModel = model
+        bikeModel = model
+    }
     // Where "Change bike / brand" returns to: Settings when reached from there,
     // null (forward-only to pairing) on first run.
     var brandReturnRoute by remember { mutableStateOf<AppRoute?>(null) }
@@ -512,6 +518,8 @@ private fun NavigatorApp(
             )
             AppRoute.ONBOARDING -> com.navigator.app.ui.screens.OnboardingScreen(
                 settings = settings,
+                bikeModel = bikeModel,
+                onBikeModelChange = onBikeModelChange,
                 onComplete = { route = AppRoute.PAIRING }
             )
             AppRoute.PAIRING -> PairingScreen(
@@ -536,6 +544,7 @@ private fun NavigatorApp(
                     )
                     else -> GridMenuScreen(
                         gridSelection = uiState.gridSelection,
+                        bikeModel = bikeModel,
                         onSelectGrid = { index ->
                             stateMachine.touchSelectGrid(index, System.currentTimeMillis())
                         },
@@ -547,6 +556,8 @@ private fun NavigatorApp(
             }
             AppRoute.SETTINGS -> SettingsScreen(
                 settings = settings,
+                bikeModel = bikeModel,
+                onBikeModelChange = onBikeModelChange,
                 onBack = { route = AppRoute.MAIN },
                 onOpenLogs = { logsReturnRoute = AppRoute.SETTINGS; route = AppRoute.LOGS },
                 onOpenSymbolTest = { route = AppRoute.SYMBOL_TEST },
